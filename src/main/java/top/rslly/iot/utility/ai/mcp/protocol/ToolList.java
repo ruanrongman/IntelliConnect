@@ -19,15 +19,17 @@
  */
 package top.rslly.iot.utility.ai.mcp.protocol;
 
-import lombok.Data;
-
-import java.util.HashMap;
 import java.util.Map;
 
-@Data
-public class ToolList {
-  private String jsonrpc = "2.0";
-  private String method = "tools/list";
-  public Map<String, Object> params = new HashMap<>();
-  public int id = 1;
+public record ToolList(String cursor, boolean modern) implements McpRequest {
+  @Override
+  public String method() {
+    return "tools/list";
+  }
+
+  @Override
+  public Map<String, ?> params() {
+    Map<String, ?> params = Map.of("cursor", cursor);
+    return modern ? McpMetadata.addTo(params, Map.of()) : params;
+  }
 }

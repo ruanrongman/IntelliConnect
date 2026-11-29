@@ -70,9 +70,12 @@ public class McpWebsocketEndpoint {
         continue;
       }
       Session session = entry.getValue();
-      clients.remove(username, session);
+      if (!clients.remove(username, session)) {
+        continue;
+      }
+      mcpProtocolDeal.destroyMcp(McpWebsocket.getEndpointServerName(endpointIndex), username,
+          session);
       closeSession(session, "MCP endpoint count was reduced");
-      mcpProtocolDeal.destroyMcp(McpWebsocket.getEndpointServerName(endpointIndex), username);
     }
   }
 
@@ -84,6 +87,7 @@ public class McpWebsocketEndpoint {
       for (Map.Entry<String, Session> entry : new HashMap<>(clients).entrySet()) {
         String username = entry.getKey();
         Session session = entry.getValue();
+        mcpProtocolDeal.destroyMcp(resolveServerName(username), username, session);
         if (session.isOpen()) {
           try {
             session.close(new CloseReason(
@@ -92,7 +96,6 @@ public class McpWebsocketEndpoint {
             log.error("关闭会话失败: {}", e.getMessage());
           }
         }
-        mcpProtocolDeal.destroyMcp(resolveServerName(username), username);
       }
     }
 
@@ -106,7 +109,6 @@ public class McpWebsocketEndpoint {
     String token = session.getRequestParameterMap().get("token") != null
         ? session.getRequestParameterMap().get("token").get(0)
         : null;
-    // log.info("token {}", token);
     if (token == null) {
       try {
         session.getBasicRemote().sendText("token为null");
@@ -167,19 +169,20 @@ public class McpWebsocketEndpoint {
     this.session = session;
     Session oldSession = clients.put(username, session);
     if (oldSession != null && oldSession != session) {
-      closeSession(oldSession, "Replaced by new MCP endpoint connection");
       if (mcpProtocolDeal != null) {
-        mcpProtocolDeal.destroyMcp(this.serverName, username);
+        if (oldSession.isOpen()) {
+          mcpProtocolDeal.destroyMcp(this.serverName, username, oldSession);
+        } else {
+          mcpProtocolDeal.endpointDisconnected(this.serverName, username, oldSession);
+        }
       }
+      closeSession(oldSession, "Replaced by new MCP endpoint connection");
       log.info("MCP endpoint reconnect replaced old session, username={}", username);
     }
-    try {
-      session.getBasicRemote().sendText(McpProtocolSend.sendInitialize("", "", true));
-    } catch (IOException e) {
-      cleanupSession(session);
-      log.error("发送失败{}", e.getMessage());
+    if (mcpProtocolDeal != null) {
+      mcpProtocolDeal.startEndpoint(this.serverName, username, session,
+          () -> clients.get(username) == session);
     }
-    log.info("token {}", token);
   }
 
   @OnClose
@@ -192,25 +195,15 @@ public class McpWebsocketEndpoint {
    * socket message
    */
   @OnMessage
-  public void onMessage(String message) {
-    // log.info("message {}", message);
+  public void onMessage(String message, Session source) {
+    if (username == null || session != source || clients.get(username) != source
+        || mcpProtocolDeal == null) {
+      return;
+    }
     try {
       var payloadObject = JSON.parseObject(message);
-      if (!payloadObject.containsKey("jsonrpc")) {
-        cleanupSession(session);
-        return;
-      }
-      if (payloadObject.containsKey("result")) {
-        String result = payloadObject.getString("result");
-        var resultJson = JSON.parseObject(result);
-        if (resultJson.containsKey("serverInfo")) {
-          // log.info(McpProtocolSend.sendToolList("", true));
-          session.getBasicRemote().sendText("""
-              {"jsonrpc": "2.0","method": "notifications/initialized"}
-              """);
-          session.getBasicRemote().sendText(McpProtocolSend.sendToolList("", true));
-        }
-        mcpProtocolDeal.dealMcp(resultJson, serverName, username, session, true);
+      if (payloadObject != null) {
+        mcpProtocolDeal.dealMcp(payloadObject, serverName, username, source);
       }
     } catch (Exception e) {
       log.error("解析失败{}", e.getMessage());
@@ -229,9 +222,12 @@ public class McpWebsocketEndpoint {
       return;
     }
     Session sessionToRemove = closedSession != null ? closedSession : this.session;
-    boolean removed = clients.remove(this.username, sessionToRemove);
-    if (removed && mcpProtocolDeal != null) {
-      mcpProtocolDeal.destroyMcp(this.serverName, this.username);
+    try {
+      if (mcpProtocolDeal != null && clients.get(this.username) == sessionToRemove) {
+        mcpProtocolDeal.endpointDisconnected(this.serverName, this.username, sessionToRemove);
+      }
+    } finally {
+      clients.remove(this.username, sessionToRemove);
     }
   }
 

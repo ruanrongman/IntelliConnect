@@ -471,14 +471,30 @@ public class AiServiceImpl implements AiService {
     if (endpointIndex < 1 || endpointIndex > endpointCount) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
-    String token = JwtTokenUtil.createNoExpireToken(
-        McpWebsocket.getEndpointChatId(productId, endpointIndex), "mcp_endpoint");
+    String endpointChatId = McpWebsocket.getEndpointChatId(productId, endpointIndex);
+    String token = JwtTokenUtil.createNoExpireToken(endpointChatId, "mcp_endpoint");
     String url = otaUrl + "/mcp?" + "token=" + token;
     Map<String, Object> result = new HashMap<>();
     result.put("url", url);
     result.put("endpointIndex", endpointIndex);
     result.put("endpointCount", endpointCount);
+    result.put("legacyHandshakeEnabled",
+        mcpEndpointConfigService.isLegacyHandshakeEnabled(endpointChatId));
     return ResultTool.success(result);
+  }
+
+  @Override
+  public JsonResult<?> updateMcpPointCompatibility(int productId, int endpointIndex,
+      boolean enabled) {
+    if (!mcpEndpointConfigService.isValidEndpointIndex(endpointIndex)
+        || productService.findAllById(productId).isEmpty()) {
+      return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
+    }
+    String endpointChatId = McpWebsocket.getEndpointChatId(productId, endpointIndex);
+    if (!mcpEndpointConfigService.setLegacyHandshakeEnabled(endpointChatId, enabled)) {
+      return ResultTool.fail(ResultCode.COMMON_FAIL);
+    }
+    return ResultTool.success();
   }
 
   @Override

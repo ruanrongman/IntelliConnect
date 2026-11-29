@@ -21,89 +21,37 @@ package top.rslly.iot.utility.ai.mcp;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
-import top.rslly.iot.utility.ai.mcp.protocol.Initialize;
-import top.rslly.iot.utility.ai.mcp.protocol.ToolCall;
-import top.rslly.iot.utility.ai.mcp.protocol.ToolList;
+import com.alibaba.fastjson.serializer.SerializerFeature;
+import top.rslly.iot.utility.ai.mcp.protocol.McpRequest;
 
-import java.util.HashMap;
-import java.util.Map;
+final class McpProtocolSend {
+  private McpProtocolSend() {}
 
-public class McpProtocolSend {
-  public static String sendInitialize(String url, String token, boolean endpoint) {
-    // {
-    // "jsonrpc": "2.0",
-    // "method": "initialize",
-    // "params": {
-    // "capabilities": {
-    // // 客户端能力，可选
-    //
-    // // 摄像头视觉相关
-    // "vision": {
-    // "url": "...", //摄像头: 图片处理地址(必须是http地址, 不是websocket地址)
-    // "token": "..." // url token
-    // }
-    //
-    // // ... 其他客户端能力
-    // }
-    // },
-    // "id": 1 // 请求 ID
-    // }
-    Initialize initialize = new Initialize();
-    initialize.setId(1);
-    Map<String, Object> initializeParams = initialize.getParams();
-    Map<String, Object> initializeVision = new HashMap<>();
-    Map<String, Object> capabilities = new HashMap<>();
-    if (endpoint) {
-      Map<String, Object> clientInfo = new HashMap<>();
-      Map<String, Object> roots = new HashMap<>();
-      initializeParams.put("protocolVersion", "2025-03-26");
-      clientInfo.put("name", "intelliConnect");
-      clientInfo.put("version", "1.8");
-      roots.put("listChanged", true);
-      capabilities.put("roots", roots);
-      initializeParams.put("capabilities", capabilities);
-      initializeParams.put("clientInfo", clientInfo);
-    } else {
-      initializeVision.put("url", url);
-      initializeVision.put("token", token);
-      capabilities.put("vision", initializeVision);
-      initializeParams.put("capabilities", capabilities);
-    }
-    JSONObject responseObject = new JSONObject();
-    if (endpoint) {
-      return JSON.toJSONString(initialize);
-    } else {
-      responseObject.put("type", "mcp");
-      responseObject.put("payload", JSON.parseObject(JSON.toJSONString(initialize)));
-      return responseObject.toString();
-    }
+  static String initialized() {
+    return encode(payload("notifications/initialized"), true);
   }
 
-  public static String sendToolList(String cursor, boolean endpoint) {
-    ToolList toolList = new ToolList();
-    toolList.setId(1);
-    toolList.params.put("cursor", cursor);
-    JSONObject responseObject = new JSONObject();
-    if (endpoint) {
-      return JSON.toJSONString(toolList);
-    } else {
-      responseObject.put("type", "mcp");
-      responseObject.put("payload", JSON.parseObject(JSON.toJSONString(toolList)));
-      return responseObject.toString();
-    }
+  static String message(McpRequest request, long id, boolean endpoint) {
+    JSONObject payload = payload(request.method());
+    payload.put("id", id);
+    payload.put("params", request.params());
+    return encode(payload, endpoint);
   }
 
-  public static String callTool(String toolName, Map<String, Object> arguments, boolean endpoint) {
-    ToolCall toolCall = new ToolCall();
-    toolCall.params.put("name", toolName);
-    toolCall.params.put("arguments", arguments);
-    JSONObject responseObject = new JSONObject();
+  private static JSONObject payload(String method) {
+    JSONObject payload = new JSONObject();
+    payload.put("jsonrpc", "2.0");
+    payload.put("method", method);
+    return payload;
+  }
+
+  private static String encode(JSONObject payload, boolean endpoint) {
     if (endpoint) {
-      return JSON.toJSONString(toolCall);
-    } else {
-      responseObject.put("type", "mcp");
-      responseObject.put("payload", JSON.parseObject(JSON.toJSONString(toolCall)));
-      return responseObject.toString();
+      return JSON.toJSONString(payload, SerializerFeature.DisableCircularReferenceDetect);
     }
+    JSONObject envelope = new JSONObject();
+    envelope.put("type", "mcp");
+    envelope.put("payload", payload);
+    return JSON.toJSONString(envelope, SerializerFeature.DisableCircularReferenceDetect);
   }
 }

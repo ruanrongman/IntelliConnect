@@ -20,6 +20,7 @@
 package top.rslly.iot.utility.ai.mcp;
 
 import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONException;
 import com.alibaba.fastjson.TypeReference;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,10 +31,6 @@ import top.rslly.iot.utility.RedisUtil;
 import jakarta.websocket.Session;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.locks.Lock;
-import java.util.concurrent.locks.ReentrantLock;
 
 @Component
 @Slf4j
@@ -47,13 +44,8 @@ public class McpWebsocket {
   private RedisUtil redisUtil;
   @Autowired
   private UserConfigServiceImpl userConfigService;
-
-
-  // 工具调用锁的前缀
-  private static final String TOOL_CALL_LOCK_PREFIX = "mcp:tool:call:";
-  // 锁的过期时间（秒） - 比实际等待时间稍长
-  private static final long LOCK_EXPIRE_TIME = 15L;
-  private static final Map<String, Lock> SESSION_SEND_LOCKS = new ConcurrentHashMap<>();
+  @Autowired
+  private McpProtocolDeal mcpProtocolDeal;
 
   public static String getEndpointServerName(int endpointIndex) {
     return ENDPOINT_SERVER_NAME_PREFIX + endpointIndex;
@@ -133,57 +125,20 @@ public class McpWebsocket {
   }
 
   public String sendToolCall(String serverName, String chatId, String toolName,
-      String jsonArguments, Session session, int productId, boolean endpoint) {
-    if (jsonArguments == null || jsonArguments.trim().isEmpty()) {
+      String jsonArguments, Session session, int productId) {
+    if (jsonArguments == null || jsonArguments.isBlank()) {
       throw new IllegalArgumentException("jsonArguments cannot be null or empty");
     }
-    // 为每个工具调用创建唯一的锁key
-    String lockKey = TOOL_CALL_LOCK_PREFIX + serverName + ":" + chatId + ":" + toolName;
-    String requestId = UUID.randomUUID().toString();
-
-    // 尝试获取分布式锁
-    boolean locked = redisUtil.tryLock(lockKey, requestId, LOCK_EXPIRE_TIME);
-
-    if (!locked) {
-      log.warn("工具调用正在进行中，serverName: {}, chatId: {}, toolName: {}",
-          serverName, chatId, toolName);
-      return "tool is being called by another request, please wait";
-    }
     try {
-      Map<String, Object> params = JSON.parseObject(
-          jsonArguments,
-          new TypeReference<>() {});
-      String jsonStr = McpProtocolSend.callTool(toolName, params, endpoint);
-      sendTextSerially(serverName, chatId, session, jsonStr);
-      int timeOutLimit = getMcpTimeOutLimit(
-          productId,
-          TimeOut_LIMIT_CONFIG_KEY,
-          12) * 10;
-      for (int i = 0; i < timeOutLimit; i++) {
-        try {
-          if (redisUtil.hasKey(serverName + chatId + "toolResult")) {
-            String result = redisUtil.get(serverName + chatId + "toolResult").toString();
-            redisUtil.del(serverName + chatId + "toolResult");
-            return result;
-          }
-          Thread.sleep(100);
-        } catch (Exception e) {
-          log.error(e.getMessage());
-          return "calling this tool error";
-        }
+      Map<String, Object> arguments = JSON.parseObject(jsonArguments, new TypeReference<>() {});
+      if (arguments != null) {
+        int timeout = getMcpTimeOutLimit(productId, TimeOut_LIMIT_CONFIG_KEY, 12);
+        return mcpProtocolDeal.callTool(serverName, chatId, session, toolName, arguments, timeout);
       }
-      return "calling this tool timeout,please try again";
-    } catch (Exception e) {
-      e.printStackTrace();
-      return "calling this tool error";
-    } finally {
-      // 确保释放锁
-      boolean released = redisUtil.releaseLock(lockKey, requestId);
-      if (!released) {
-        log.error("释放工具调用锁失败，serverName: {}, chatId: {}, toolName: {}, requestId: {}",
-            serverName, chatId, toolName, requestId);
-      }
+    } catch (JSONException e) {
+      log.debug("Invalid MCP tool arguments for {}", toolName);
     }
+    return "calling this tool error";
   }
 
   public boolean isRunning(String serverName, String chatId) {
@@ -191,21 +146,4 @@ public class McpWebsocket {
     return redisUtil.hasKey(key);
   }
 
-  private void sendTextSerially(String serverName, String chatId, Session session, String text)
-      throws java.io.IOException {
-    if (session == null || !session.isOpen()) {
-      throw new java.io.IOException("websocket session is not open");
-    }
-    String sessionKey = serverName + ":" + chatId + ":" + session.getId();
-    Lock lock = SESSION_SEND_LOCKS.computeIfAbsent(sessionKey, ignored -> new ReentrantLock());
-    lock.lock();
-    try {
-      session.getBasicRemote().sendText(text);
-    } finally {
-      lock.unlock();
-      if (!session.isOpen()) {
-        SESSION_SEND_LOCKS.remove(sessionKey, lock);
-      }
-    }
-  }
 }

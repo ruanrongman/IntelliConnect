@@ -415,12 +415,12 @@ public class McpAgent implements BaseTool<String> {
         try {
           if (serverKey.equals(McpWebsocket.DEVICE_SERVER_NAME)) {
             toolResult = mcpWebsocket.sendToolCall(McpWebsocket.DEVICE_SERVER_NAME, chatId,
-                toolName, args, XiaoZhiWebsocket.clients.get(chatId), productId, false);
+                toolName, args, XiaoZhiWebsocket.clients.get(chatId), productId);
           } else if (McpWebsocket.isEndpointServerName(serverKey)) {
             int endpointIndex = McpWebsocket.parseEndpointIndexFromServerName(serverKey);
             String endpointChatId = McpWebsocket.getEndpointChatId(productId, endpointIndex);
             toolResult = mcpWebsocket.sendToolCall(serverKey, endpointChatId, toolName, args,
-                McpWebsocketEndpoint.clients.get(endpointChatId), productId, true);
+                McpWebsocketEndpoint.clients.get(endpointChatId), productId);
           } else if (serverKey.equals("skills")) {
             if (toolName.equals(MarkdownToPdfTool.NAME)) {
               toolResult = markdownToPdfTool.run(args, globalMessage);
@@ -1095,12 +1095,12 @@ public class McpAgent implements BaseTool<String> {
     try {
       if (serverKey.equals(McpWebsocket.DEVICE_SERVER_NAME)) {
         return mcpWebsocket.sendToolCall(McpWebsocket.DEVICE_SERVER_NAME, chatId,
-            toolName, args, XiaoZhiWebsocket.clients.get(chatId), productId, false);
+            toolName, args, XiaoZhiWebsocket.clients.get(chatId), productId);
       } else if (McpWebsocket.isEndpointServerName(serverKey)) {
         int endpointIndex = McpWebsocket.parseEndpointIndexFromServerName(serverKey);
         String endpointChatId = McpWebsocket.getEndpointChatId(productId, endpointIndex);
         return mcpWebsocket.sendToolCall(serverKey, endpointChatId, toolName, args,
-            McpWebsocketEndpoint.clients.get(endpointChatId), productId, true);
+            McpWebsocketEndpoint.clients.get(endpointChatId), productId);
       } else if (serverKey.equals("skills")) {
         if (toolName.equals(MarkdownToPdfTool.NAME)) {
           return markdownToPdfTool.run(args, globalMessage);

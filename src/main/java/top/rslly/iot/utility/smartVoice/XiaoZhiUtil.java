@@ -36,7 +36,6 @@ import top.rslly.iot.dao.ProductAsrRepository;
 import top.rslly.iot.utility.RedisUtil;
 import top.rslly.iot.utility.ai.chain.Router;
 import top.rslly.iot.utility.ai.mcp.McpProtocolDeal;
-import top.rslly.iot.utility.ai.mcp.McpProtocolSend;
 import top.rslly.iot.utility.ai.mcp.McpWebsocket;
 import top.rslly.iot.utility.ai.tools.EmotionToolAsync;
 import top.rslly.iot.utility.ai.tools.ToolPrefix;
@@ -162,21 +161,11 @@ public class XiaoZhiUtil {
     }
   }
 
-  public void dealHello(String chatId, JSONObject helloObject, String token) throws IOException {
+  public void dealHello(String chatId, JSONObject helloObject, String token, Session source)
+      throws IOException {
     if (chatId == null || helloObject == null) {
       log.error("dealHello参数错误: chatId={}, helloObject={}", chatId, helloObject);
       return;
-    }
-
-    boolean mcpCanUse = false;
-    if (helloObject.containsKey("features")) {
-      JSONObject featuresObj = helloObject.getJSONObject("features");
-      if (featuresObj != null) {
-        Boolean mcpValue = featuresObj.getBoolean("mcp");
-        if (mcpValue != null) {
-          mcpCanUse = mcpValue;
-        }
-      }
     }
 
     Session session = XiaoZhiWebsocket.clients.get(chatId);
@@ -185,6 +174,16 @@ public class XiaoZhiUtil {
       return;
     }
 
+    boolean registering = chatId.startsWith("register");
+    boolean supportsMcp = false;
+    boolean supportsModernMcp = false;
+    if (helloObject.get("features")instanceof JSONObject features) {
+      supportsMcp = Boolean.TRUE.equals(features.get("mcp"));
+      supportsModernMcp = Boolean.TRUE.equals(features.get("mcp_20260728"));
+    }
+    if (!registering && supportsModernMcp && session != source) {
+      return;
+    }
     if (!configureAudioParams(chatId, helloObject, session)) {
       return;
     }
@@ -201,36 +200,27 @@ public class XiaoZhiUtil {
     hello.put("type", "hello");
     hello.put("transport", "websocket");
     hello.put("audio_params", audioParams);
-    sendBase(chatId, hello.toJSONString());
-    log.debug("mcp...{}", mcpCanUse);
-    if (mcpCanUse && !chatId.startsWith("register")) {
-      if (visionExplainUrl != null && token != null) {
-        sendBase(chatId, McpProtocolSend.sendInitialize(visionExplainUrl, token, false));
-        sendBase(chatId, McpProtocolSend.sendToolList("", false));
+    if (registering || !supportsModernMcp) {
+      sendBase(chatId, hello.toJSONString());
+      if (!registering && supportsMcp && visionExplainUrl != null && token != null) {
+        mcpProtocolDeal.startDevice(McpWebsocket.DEVICE_SERVER_NAME, chatId, session, true,
+            visionExplainUrl, token,
+            () -> XiaoZhiWebsocket.clients.get(chatId) == session,
+            message -> sendBase(chatId, message));
       }
-    }
-  }
-
-  public void dealMcp(String chatId, JSONObject mcpObject) throws IOException {
-    if (chatId == null || mcpObject == null) {
-      log.error("dealMcp参数错误: chatId={}, mcpObject={}", chatId, mcpObject);
       return;
     }
 
-    if (mcpObject.containsKey("payload")) {
-      JSONObject payloadObject = mcpObject.getJSONObject("payload");
-      if (payloadObject != null && payloadObject.containsKey("result")) {
-        JSONObject resultObject = payloadObject.getJSONObject("result");
-        if (resultObject != null) {
-          Session session = XiaoZhiWebsocket.clients.get(chatId);
-          if (session != null && session.isOpen()) {
-            mcpProtocolDeal.dealMcp(resultObject, McpWebsocket.DEVICE_SERVER_NAME, chatId, session,
-                false);
-          } else {
-            log.error("WebSocket session不存在或已关闭: chatId={}", chatId);
-          }
-        }
-      }
+    XiaoZhiWebsocket.enqueueControlText(chatId, session, hello.toJSONString());
+    mcpProtocolDeal.startDevice(McpWebsocket.DEVICE_SERVER_NAME, chatId, session,
+        false, visionExplainUrl, token,
+        () -> XiaoZhiWebsocket.clients.get(chatId) == session,
+        message -> XiaoZhiWebsocket.enqueueControlText(chatId, session, message));
+  }
+
+  public void dealMcp(String chatId, JSONObject mcpObject, Session session) {
+    if (mcpObject.get("payload")instanceof JSONObject payload) {
+      mcpProtocolDeal.dealMcp(payload, McpWebsocket.DEVICE_SERVER_NAME, chatId, session);
     }
   }
 
@@ -279,8 +269,8 @@ public class XiaoZhiUtil {
     }
   }
 
-  public void destroyMcp(String chatId) {
-    mcpProtocolDeal.destroyMcp(McpWebsocket.DEVICE_SERVER_NAME, chatId);
+  public void destroyMcp(String chatId, Session session) {
+    mcpProtocolDeal.destroyMcp(McpWebsocket.DEVICE_SERVER_NAME, chatId, session);
   }
 
   /**

@@ -65,6 +65,7 @@
           <a-radio-group
             v-model:value="currentEndpointIndex"
             button-style="solid"
+            :disabled="mcpCompatibilitySaving"
             @change="handleEndpointChange"
           >
             <a-radio-button
@@ -97,6 +98,22 @@
                 <template #icon><CopyOutlined /></template>  
                 复制  
               </a-button>  
+            </div>
+            <div class="mcp-compatibility-setting">
+              <span id="mcp-compatibility-label">强力兼容模式</span>
+              <a-tooltip
+                title="开启后，此端点将在客户端下次连接时直接使用旧版 MCP 协议（2025-03-26）握手。关闭时，先尝试新版协议，必要时自动回退。"
+                :trigger="['hover', 'focus']"
+              >
+                <QuestionCircleOutlined tabindex="0" aria-label="强力兼容模式说明" />
+              </a-tooltip>
+              <a-switch
+                aria-labelledby="mcp-compatibility-label"
+                :checked="mcpUrlData?.legacyHandshakeEnabled ?? false"
+                :disabled="!mcpUrlData || mcpUrlLoading || mcpCompatibilitySaving"
+                :loading="mcpCompatibilitySaving"
+                @change="saveMcpCompatibility"
+              />
             </div>
           </a-spin>
         </a-card>  
@@ -521,7 +538,7 @@
 import { ref, onMounted, onUnmounted, computed } from 'vue';    
 import { message } from 'ant-design-vue'    
 import { getProductPage, deleteProduct } from '@/api/product';    
-import { getMcpPointUrl, getMcpPointTools } from '@/api/mcpPoint'; // 导入新的API函数  
+import { getMcpPointUrl, getMcpPointTools, updateMcpPointCompatibility } from '@/api/mcpPoint'
 import { getProductToolsBan, postProductToolsBan, deleteProductToolsBan } from '@/api/productToolsBan'; // 导入工具管理API
 import { getUserConfigByName, updateUserConfig } from '@/api/userConfig'
 import { getLongMemoryByProductId, fastInitLongMemory } from '@/api/agentLongMemory'
@@ -538,6 +555,8 @@ const mcpToolsData = ref([])
 const mcpUrlLoading = ref(false)  
 const mcpToolsLoading = ref(false)
 const mcpToolsRefreshing = ref(false) // 新增：刷新工具的loading状态
+const mcpCompatibilitySaving = ref(false)
+let mcpEndpointRequestId = 0
 const activeToolKeys = ref([]) // 控制工具面板展开状态  
 const currentProductId = ref(null) // 新增：保存当前产品ID用于刷新
 const currentEndpointIndex = ref(1)
@@ -1106,7 +1125,8 @@ const normalizeMcpUrlData = (urlData) => {
     endpointCount.value = Number(urlData.endpointCount) || endpointCount.value
     currentEndpointIndex.value = Number(urlData.endpointIndex) || currentEndpointIndex.value
     return {
-      url: urlData.url || ''
+      url: urlData.url || '',
+      legacyHandshakeEnabled: urlData.legacyHandshakeEnabled === true
     }
   }
   return {
@@ -1115,25 +1135,30 @@ const normalizeMcpUrlData = (urlData) => {
 }
 
 const loadMcpEndpoint = async (productId, endpointIndex) => {
+  const requestId = ++mcpEndpointRequestId
   try {  
     currentEndpointIndex.value = endpointIndex
     mcpUrlLoading.value = true  
     mcpToolsLoading.value = true
+    mcpToolsRefreshing.value = false
     mcpUrlData.value = null  
     mcpToolsData.value = []  
     activeToolKeys.value = []  
   
     // 获取MCP端点URL  
     const urlResponse = await getMcpPointUrl({ productId, endpointIndex })  
+    if (requestId !== mcpEndpointRequestId) return
     const { data: urlData, errorCode: urlErrorCode } = urlResponse.data  
   
   
     if (urlErrorCode === 200) {  
       mcpUrlData.value = normalizeMcpUrlData(urlData)
+      mcpUrlLoading.value = false
         
       // 同时获取工具列表  
       try {  
         const toolsResponse = await getMcpPointTools({ productId, endpointIndex })  
+        if (requestId !== mcpEndpointRequestId) return
         const { data: toolsData, errorCode: toolsErrorCode } = toolsResponse.data  
           
         if (toolsErrorCode === 200 && toolsData && Array.isArray(toolsData)) {  
@@ -1144,10 +1169,9 @@ const loadMcpEndpoint = async (productId, endpointIndex) => {
           }  
         }  
       } catch (toolsError) {  
+        if (requestId !== mcpEndpointRequestId) return
         console.log('获取工具列表失败:', toolsError)  
         message.warning('获取MCP工具列表失败，但端点URL获取成功')  
-      } finally {
-        mcpToolsLoading.value = false
       }  
         
     } else if (urlErrorCode === 2001) {  
@@ -1157,12 +1181,43 @@ const loadMcpEndpoint = async (productId, endpointIndex) => {
       message.error('获取MCP端点失败')  
     }  
   } catch (error) {  
+    if (requestId !== mcpEndpointRequestId) return
     console.log('获取MCP端点错误:', error)  
     message.error('获取MCP端点失败')  
   } finally {  
-    mcpUrlLoading.value = false  
-    mcpToolsLoading.value = false
+    if (requestId === mcpEndpointRequestId) {
+      mcpUrlLoading.value = false
+      mcpToolsLoading.value = false
+    }
   }  
+}
+
+const saveMcpCompatibility = async (legacyHandshakeEnabled) => {
+  if (!mcpUrlData.value || mcpCompatibilitySaving.value) return
+  const productId = currentProductId.value
+  const endpointIndex = currentEndpointIndex.value
+  mcpCompatibilitySaving.value = true
+  try {
+    const { data } = await updateMcpPointCompatibility({
+      productId,
+      endpointIndex,
+      legacyHandshakeEnabled
+    })
+    if (data.errorCode === 2001) {
+      router.push('/login')
+    } else if (data.errorCode !== 200) {
+      message.error(data.errorMsg || '保存强力兼容模式失败')
+    } else {
+      if (productId === currentProductId.value && endpointIndex === currentEndpointIndex.value && mcpUrlData.value) {
+        mcpUrlData.value.legacyHandshakeEnabled = legacyHandshakeEnabled
+      }
+      message.success(`端点 ${endpointIndex} 已保存，客户端重连后生效`)
+    }
+  } catch {
+    message.error('保存强力兼容模式失败')
+  } finally {
+    mcpCompatibilitySaving.value = false
+  }
 }
 
 // 获取MCP端点URL  
@@ -1188,6 +1243,7 @@ const refreshMcpTools = async () => {
     message.error('无法获取产品信息，请重新打开弹窗')
     return
   }
+  const requestId = mcpEndpointRequestId
 
   try {
     mcpToolsRefreshing.value = true
@@ -1196,6 +1252,7 @@ const refreshMcpTools = async () => {
       productId: currentProductId.value,
       endpointIndex: currentEndpointIndex.value
     })
+    if (requestId !== mcpEndpointRequestId) return
     const { data: toolsData, errorCode: toolsErrorCode } = toolsResponse.data
     
     if (toolsErrorCode === 200 && toolsData && Array.isArray(toolsData)) {
@@ -1213,10 +1270,11 @@ const refreshMcpTools = async () => {
       message.warning('刷新成功，但未获取到MCP工具')
     }
   } catch (error) {
+    if (requestId !== mcpEndpointRequestId) return
     console.log('刷新MCP工具列表错误:', error)
     message.error('刷新MCP工具列表失败')
   } finally {
-    mcpToolsRefreshing.value = false
+    if (requestId === mcpEndpointRequestId) mcpToolsRefreshing.value = false
   }
 }
 
@@ -1613,6 +1671,18 @@ const handleDelete = (record) => {
     
     
 <style lang="scss" scoped>    
+.mcp-compatibility-setting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+
+  :deep(.anticon) {
+    color: #8c8c8c;
+    cursor: help;
+  }
+}
+
 .long-memory-init-actions {
   display: flex;
   flex-wrap: wrap;

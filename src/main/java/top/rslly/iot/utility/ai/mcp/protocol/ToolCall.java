@@ -19,16 +19,31 @@
  */
 package top.rslly.iot.utility.ai.mcp.protocol;
 
-import lombok.Data;
-
-import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
+public record ToolCall(String name, Map<String, Object> arguments, boolean modern,
+    Map<String, String> vision) implements McpRequest {
+  public static final String VISION_EXTENSION = "me.xiaozhi/vision";
+  // The ESP32 camera and py-xiaozhi's camera and screenshot tools use this extension.
+  private static final Set<String> VISION_TOOLS =
+      Set.of("self.camera.take_photo", "take_photo", "take_screenshot");
 
-@Data
-public class ToolCall {
-  private String jsonrpc = "2.0";
-  private String method = "tools/call";
-  public Map<String, Object> params = new HashMap<>();
-  public int id = 1;
+  @Override
+  public String method() {
+    return "tools/call";
+  }
+
+  @Override
+  public Map<String, ?> params() {
+    Map<String, ?> params = Map.of("name", name, "arguments", arguments);
+    return modern ? McpMetadata.addTo(params, clientCapabilities()) : params;
+  }
+
+  private Map<String, ?> clientCapabilities() {
+    if (vision.isEmpty() || !VISION_TOOLS.contains(name)) {
+      return Map.of();
+    }
+    return Map.of("extensions", Map.of(VISION_EXTENSION, vision));
+  }
 }

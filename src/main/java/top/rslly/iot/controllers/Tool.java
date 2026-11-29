@@ -553,6 +553,21 @@ public class Tool {
     return aiService.getMcpPointUrl(productId, endpointIndex);
   }
 
+  @Operation(summary = "设置MCP端点兼容模式")
+  @RequestMapping(value = "/mcpEndpoint/compatibility", method = RequestMethod.PUT)
+  public JsonResult<?> updateMcpPointCompatibility(
+      @Valid @RequestBody McpEndpointCompatibilityParam param,
+      @RequestHeader("Authorization") String header) {
+    try {
+      if (!safetyService.controlAuthorizeProduct(header, param.getProductId()))
+        return ResultTool.fail(ResultCode.NO_PERMISSION);
+    } catch (NullPointerException e) {
+      return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
+    }
+    return aiService.updateMcpPointCompatibility(param.getProductId(), param.getEndpointIndex(),
+        param.getLegacyHandshakeEnabled());
+  }
+
   @Operation(summary = "mcp接入点工具获取", description = "获取mcp接入点工具详情")
   @RequestMapping(value = "/mcpEndpoint/tools", method = RequestMethod.GET)
   public JsonResult<?> getMcpPointTools(@RequestParam("productId") int productId,

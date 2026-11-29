@@ -22,6 +22,7 @@ package top.rslly.iot.services;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import top.rslly.iot.dao.AdminConfigRepository;
+import top.rslly.iot.utility.RedisUtil;
 
 import jakarta.annotation.Resource;
 
@@ -30,12 +31,23 @@ public class McpEndpointConfigService {
   public static final String CONFIG_KEY = "ai_mcp_endpoint_count";
   public static final int MIN_ENDPOINT_COUNT = 1;
   public static final int MAX_ENDPOINT_COUNT = 20;
+  private static final String LEGACY_HANDSHAKE_KEY_PREFIX = "mcp:endpoint:legacy-handshake:";
 
   @Value("${ai.mcp.endpoint-count:5}")
   private int defaultEndpointCount;
 
   @Resource
   private AdminConfigRepository adminConfigRepository;
+  @Resource
+  private RedisUtil redisUtil;
+
+  public boolean isLegacyHandshakeEnabled(String endpointChatId) {
+    return Boolean.TRUE.equals(redisUtil.get(LEGACY_HANDSHAKE_KEY_PREFIX + endpointChatId));
+  }
+
+  public boolean setLegacyHandshakeEnabled(String endpointChatId, boolean enabled) {
+    return redisUtil.set(LEGACY_HANDSHAKE_KEY_PREFIX + endpointChatId, enabled);
+  }
 
   public int getEndpointCount() {
     var configs = adminConfigRepository.findAllBySetKey(CONFIG_KEY);

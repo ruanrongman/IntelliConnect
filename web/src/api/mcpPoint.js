@@ -7,6 +7,13 @@ export const getMcpPointUrl = (params) =>
     params
   })
 
+export const updateMcpPointCompatibility = (data) =>
+  request({
+    url: '/api/v2/mcpEndpoint/compatibility',
+    method: 'put',
+    data
+  })
+
 export const getMcpPointTools = (params) =>
     request({
         url: '/api/v2/mcpEndpoint/tools',

@@ -19,15 +19,30 @@
  */
 package top.rslly.iot.utility.ai.mcp.protocol;
 
-import lombok.Data;
-
-import java.util.HashMap;
 import java.util.Map;
 
-@Data
-public class Initialize {
-  private String jsonrpc = "2.0";
-  private String method = "initialize";
-  public Map<String, Object> params = new HashMap<>();
-  public int id = 1;
+public record Initialize(String version, boolean endpoint, Map<String, String> vision)
+    implements McpRequest {
+  public static final String DEVICE_VERSION = "2024-11-05";
+  public static final String ENDPOINT_VERSION = "2025-03-26";
+
+  @Override
+  public String method() {
+    return "initialize";
+  }
+
+  @Override
+  public Map<String, ?> params() {
+    Map<String, ?> capabilities;
+    if (endpoint) {
+      capabilities = Map.of("roots", Map.of("listChanged", true));
+    } else {
+      capabilities = vision.isEmpty() ? Map.of() : Map.of("vision", vision);
+    }
+    if (version == null) {
+      return Map.of("capabilities", capabilities);
+    }
+    return Map.of("protocolVersion", version, "clientInfo", McpMetadata.CLIENT_INFO,
+        "capabilities", capabilities);
+  }
 }

@@ -40,6 +40,8 @@ public interface AiService {
 
   JsonResult<?> getMcpPointUrl(int productId, int endpointIndex);
 
+  JsonResult<?> updateMcpPointCompatibility(int productId, int endpointIndex, boolean enabled);
+
   JsonResult<?> getMcpPointTools(int productId, int endpointIndex);
 
   String getAiVisionIntent(String question, MultipartFile imageFile);

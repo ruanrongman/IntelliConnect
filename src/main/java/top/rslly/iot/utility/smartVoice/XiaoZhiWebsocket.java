@@ -74,6 +74,7 @@ public class XiaoZhiWebsocket {
 
   public enum OutboundMessageType {
     TEXT,
+    CONTROL,
     BINARY,
     CLOSE
   }
@@ -84,30 +85,36 @@ public class XiaoZhiWebsocket {
     private final byte[] binary;
     private final long generation;
     private final boolean priority;
+    private final Session targetSession;
 
     private OutboundMessage(OutboundMessageType type, String text, byte[] binary, long generation,
-        boolean priority) {
+        boolean priority, Session targetSession) {
       this.type = type;
       this.text = text;
       this.binary = binary;
       this.generation = generation;
       this.priority = priority;
+      this.targetSession = targetSession;
     }
 
     public static OutboundMessage text(String text, long generation) {
-      return new OutboundMessage(OutboundMessageType.TEXT, text, null, generation, false);
+      return new OutboundMessage(OutboundMessageType.TEXT, text, null, generation, false, null);
     }
 
     public static OutboundMessage priorityText(String text, long generation) {
-      return new OutboundMessage(OutboundMessageType.TEXT, text, null, generation, true);
+      return new OutboundMessage(OutboundMessageType.TEXT, text, null, generation, true, null);
+    }
+
+    private static OutboundMessage controlText(Session session, String text) {
+      return new OutboundMessage(OutboundMessageType.CONTROL, text, null, 0L, false, session);
     }
 
     public static OutboundMessage binary(byte[] binary, long generation) {
-      return new OutboundMessage(OutboundMessageType.BINARY, null, binary, generation, false);
+      return new OutboundMessage(OutboundMessageType.BINARY, null, binary, generation, false, null);
     }
 
     public static OutboundMessage close(long generation) {
-      return new OutboundMessage(OutboundMessageType.CLOSE, null, null, generation, false);
+      return new OutboundMessage(OutboundMessageType.CLOSE, null, null, generation, false, null);
     }
   }
 
@@ -249,7 +256,7 @@ public class XiaoZhiWebsocket {
       return 0L;
     }
     SendContext context = getOrCreateSendContext(chatId);
-    context.queue.clear();
+    context.queue.removeIf(message -> message.type != OutboundMessageType.CONTROL);
     context.stopGeneration.set(-1L);
     cancelActivePlayback(chatId);
     return context.generation.incrementAndGet();
@@ -299,6 +306,17 @@ public class XiaoZhiWebsocket {
       return;
     }
     enqueue(chatId, OutboundMessage.text(message, generation));
+  }
+
+  static void enqueueControlText(String chatId, Session session, String message)
+      throws IOException {
+    SendContext context = sendContexts.get(chatId);
+    if (context == null || context.closed.get() || session == null || clients.get(chatId) != session
+        || !session.isOpen()) {
+      throw new IOException("XiaoZhi WebSocket connection is closed");
+    }
+    context.queue.offerLast(OutboundMessage.controlText(session, message));
+    startSendWorker(chatId, context);
   }
 
   public static String buildTtsSentenceStartMessage(String text) {
@@ -402,7 +420,7 @@ public class XiaoZhiWebsocket {
     isAbort.put(chatId, true);
     haveVoice.put(chatId, false);
     SendContext context = getOrCreateSendContext(chatId);
-    context.queue.clear();
+    context.queue.removeIf(message -> message.type != OutboundMessageType.CONTROL);
     context.stopGeneration.set(-1L);
     cancelActivePlayback(chatId);
     long generation = context.generation.incrementAndGet();
@@ -457,11 +475,16 @@ public class XiaoZhiWebsocket {
           }
           continue;
         }
-        if (message.generation != context.generation.get()) {
+        if (message.type == OutboundMessageType.CONTROL) {
+          session = message.targetSession;
+          if (context.closed.get() || clients.get(chatId) != session || !session.isOpen()) {
+            continue;
+          }
+        } else if (message.generation != context.generation.get()) {
           continue;
         }
         switch (message.type) {
-          case TEXT -> session.getBasicRemote().sendText(message.text);
+          case TEXT, CONTROL -> session.getBasicRemote().sendText(message.text);
           case BINARY -> session.getBasicRemote().sendBinary(ByteBuffer.wrap(message.binary));
           case CLOSE -> session.close();
           default -> {
@@ -583,6 +606,9 @@ public class XiaoZhiWebsocket {
     }
     Session oldSession = clients.put(this.chatId, session);
     if (oldSession != null && oldSession != session) {
+      if (xiaoZhiUtil != null) {
+        xiaoZhiUtil.destroyMcp(this.chatId, oldSession);
+      }
       closeSession(oldSession, "Replaced by new xiaozhi connection");
       cleanupSessionResources(this.chatId);
       log.info("xiaozhi reconnect replaced old session, chatId={}", this.chatId);
@@ -632,7 +658,10 @@ public class XiaoZhiWebsocket {
    * socket message
    */
   @OnMessage
-  public void onMessage(String message) {
+  public void onMessage(String message, Session source) {
+    if (chatId == null) {
+      return;
+    }
     log.debug("message{}", message);
     try {
       refreshInteractionTime(chatId);
@@ -640,13 +669,14 @@ public class XiaoZhiWebsocket {
       var json = JSON.parseObject(message);
       String type = json.getString("type");
       if (type.equals("hello")) {
-        if (xiaoZhiUtil != null) {
-          String token = getHeader(clients.get(chatId));
-          xiaoZhiUtil.dealHello(chatId, json, token);
+        Session session = clients.get(chatId);
+        if (xiaoZhiUtil != null && session != null) {
+          String token = getHeader(session);
+          xiaoZhiUtil.dealHello(chatId, json, token, source);
         }
       } else if (type.equals("mcp")) {
         if (xiaoZhiUtil != null) {
-          xiaoZhiUtil.dealMcp(chatId, json);
+          xiaoZhiUtil.dealMcp(chatId, json, source);
         }
       } else if (type.equals("abort")) {
         abortCurrentOutput(chatId);
@@ -838,6 +868,9 @@ public class XiaoZhiWebsocket {
     }
     Session sessionToRemove = closedSession != null ? closedSession : clients.get(chatId);
     boolean removed = clients.remove(chatId, sessionToRemove);
+    if (xiaoZhiUtil != null && sessionToRemove != null) {
+      xiaoZhiUtil.destroyMcp(chatId, sessionToRemove);
+    }
     if (!removed) {
       return;
     }
@@ -860,7 +893,6 @@ public class XiaoZhiWebsocket {
       listener.destroy();
     }
     if (xiaoZhiUtil != null) {
-      xiaoZhiUtil.destroyMcp(chatId);
       xiaoZhiUtil.cancelStreamingAsr(chatId);
     }
     cancelActivePlayback(chatId);
@@ -904,6 +936,9 @@ public class XiaoZhiWebsocket {
     for (Map.Entry<String, Session> e : snapshot) {
       String id = e.getKey();
       Session sess = e.getValue();
+      if (xiaoZhiUtil != null) {
+        xiaoZhiUtil.destroyMcp(id, sess);
+      }
       if (sess != null && sess.isOpen()) {
         try {
           sess.getBasicRemote().sendText(
