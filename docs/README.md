@@ -107,7 +107,7 @@ mysql,redis,emqx和influxdb环境。
 欢迎加入群聊一起交流讨论有关Aiot相关的话题，免费获取智控台的前端源码，链接过期了可以issue或email提醒一下作者。
 
 <div style="width: 250px;margin: 0 auto;">
-    <img src="./images/b308058e214f1baf4bdb59c84d09a6f1.jpg" width="250px"/>
+    <img src="./images/4b0af2f8db028e3caa150d8560386bd9.jpg" width="250px"/>
 </div>
 
 ## 相关能力文档

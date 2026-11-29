@@ -126,8 +126,8 @@ mysql,redis,emqx和influxdb环境，安装详情请看官方文档。
 * 创万联社区公众号：微信直接搜索创万联
 
 ## 相关项目和社区
-* [RodakOS](https://github.com/rymcu/rodakos) · RYMCU 开源设备固件，可通过 Rodak 协议接入 IntelliConnect。
 * 创万联(cwl): 专注于物联网和人工智能技术的开源社区。
+* [RodakOS](https://github.com/rymcu/rodakos) · RYMCU 开源设备固件，可通过 Rodak 协议接入 IntelliConnect。
 * Promptulate https://github.com/Undertone0809/promptulate [A LLM application and Agent development framework.]
 * Rymcu https://github.com/rymcu [为数百万人服务的开源嵌入式知识学习交流平台]
 
@@ -140,7 +140,7 @@ mysql,redis,emqx和influxdb环境，安装详情请看官方文档。
 欢迎加入群聊一起交流讨论有关Aiot相关的话题，有机会获取项目的免费部署咨询，链接过期了可以issue或email提醒一下作者。
 
 <div style="width: 250px;margin: 0 auto;">
-    <img src="./docs/images/b308058e214f1baf4bdb59c84d09a6f1.jpg" width="250px"/>
+    <img src="./docs/images/4b0af2f8db028e3caa150d8560386bd9.jpg" width="250px"/>
 </div>
 
 ## 致谢
