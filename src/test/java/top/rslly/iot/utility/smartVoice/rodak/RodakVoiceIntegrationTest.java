@@ -78,12 +78,20 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.transaction.support.AbstractPlatformTransactionManager;
+import org.springframework.transaction.support.DefaultTransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.socket.server.standard.ServerEndpointExporter;
 import top.rslly.iot.config.RodakDeviceSecurity;
 import top.rslly.iot.controllers.RodakDataController;
 import top.rslly.iot.dao.ProductAsrRepository;
 import top.rslly.iot.services.rodak.RodakDataService;
 import top.rslly.iot.services.rodak.RodakDescriptor;
+import top.rslly.iot.services.rodak.RodakInboxService;
+import top.rslly.iot.services.rodak.RodakInboxService.NoticeReady;
+import top.rslly.iot.services.rodak.RodakInboxService.TodoVersion;
 import top.rslly.iot.services.rodak.RodakMqttBridge;
 import top.rslly.iot.services.rodak.RodakPairingService;
 import top.rslly.iot.services.rodak.RodakPairingService.Identity;
@@ -124,6 +132,8 @@ class RodakVoiceIntegrationTest {
   @MockitoBean
   RodakDataService data;
   @MockitoBean
+  RodakInboxService inbox;
+  @MockitoBean
   RodakMqttBridge mqtt;
   @MockitoSpyBean
   RodakVoiceRuntime runtime;
@@ -146,6 +156,7 @@ class RodakVoiceIntegrationTest {
       previousContext = SpringBeanUtils.getApplicationContext();
     }
     SpringBeanUtils.setApplicationContext(context);
+    runtime.revoke(new Revoked(IDENTITY.id(), DEVICE, IDENTITY.version()));
     reset(devices, router, asr, tts);
     when(devices.authenticate("test-device-token")).thenReturn(IDENTITY);
     when(devices.authenticate("wrong-token")).thenThrow(new SecurityException());
@@ -173,6 +184,84 @@ class RodakVoiceIntegrationTest {
   @AfterAll
   static void clearContext() {
     SpringBeanUtils.setApplicationContext(previousContext);
+  }
+
+  @Test
+  void inboxRoutesUseDeviceTokenAndReturnTheFirmwareEnvelope() throws Exception {
+    var snapshot = new RodakInboxService.Snapshot(1, 0, 0, List.of());
+    when(inbox.snapshot(IDENTITY)).thenReturn(snapshot);
+    String body = """
+        {"opId":"op-1","action":"read","noticeId":"n-1","expectedRevision":1}
+        """;
+    when(inbox.act(eq(IDENTITY), eq(JSON.readTree(body))))
+        .thenReturn(JSON.createObjectNode().put("outcome", "rejected").put("inboxRevision", 0));
+    String url = "http://127.0.0.1:" + port + "/api/v1/aiot/devices/inbox";
+    try (var client = HttpClient.newHttpClient()) {
+      var response = client.send(HttpRequest.newBuilder(URI.create(url)).GET().build(),
+          HttpResponse.BodyHandlers.ofString());
+      assertEquals(401, response.statusCode());
+      response = client.send(HttpRequest.newBuilder(URI.create(url))
+          .header("Authorization", "Bearer test-device-token").GET().build(),
+          HttpResponse.BodyHandlers.ofString());
+      assertEquals(JSON.writeValueAsString(snapshot),
+          JSON.readTree(response.body()).path("data").toString());
+      response = client.send(HttpRequest.newBuilder(URI.create(url + "/actions"))
+          .header("Authorization", "Bearer test-device-token")
+          .POST(HttpRequest.BodyPublishers.ofString(body)).build(),
+          HttpResponse.BodyHandlers.ofString());
+      assertEquals("rejected",
+          JSON.readTree(response.body()).path("data").path("outcome").asText());
+    }
+  }
+
+  @Test
+  void negotiatedCaptionsPrecedeTheirFramesAndResetPerPlaybackEpoch() throws Exception {
+    String first = "早上好。";
+    String second = "今日晴朗。";
+    when(router.responseWithSpeech(eq("语音输入"), eq("语音输入"), anyString(),
+        eq("rodak:7:voice-device:3"), eq(7), nullable(Consumer.class), any())).thenAnswer(call -> {
+          Consumer<String> speech = call.getArgument(6);
+          speech.accept(first + second);
+          return first + second;
+        });
+    byte[] packet = opus(16000);
+    when(tts.streamTextAudio(anyString(), anyString(), eq(7), eq(16000), eq(60), any()))
+        .thenAnswer(call -> {
+          Consumer<byte[]> output = call.getArgument(5);
+          output.accept(packet);
+          if (first.equals(call.getArgument(1))) {
+            output.accept(packet);
+          }
+          return true;
+        });
+    var open = sessionOpen(16000, 60);
+    open.withObject("/features").put("output_caption", 1);
+    var client = new Client();
+    var socket = connect(DEVICE, "test-device-token", client);
+    String session = negotiate(socket, client, open);
+    assertTrue(JSON.valueToTree(descriptor.bootstrap("https://iot.example.com"))
+        .at("/realtimeVoice/features").toString().contains("output_caption"));
+    long sequence = 0;
+    for (int epoch = 1; epoch <= 2; epoch++) {
+      sendUtterance(socket, session, epoch);
+      assertEquals(epoch, client.event("output.start").path("playbackEpoch").asInt());
+      for (int captionSeq = 1; captionSeq <= 2; captionSeq++) {
+        int frames = captionSeq == 1 ? 2 : 1;
+        var caption = client.event("output.caption");
+        assertEquals(session, caption.path("sessionId").asText());
+        assertEquals(epoch, caption.path("playbackEpoch").asInt());
+        assertEquals(captionSeq, caption.path("captionSeq").asInt());
+        assertEquals(sequence + 1, caption.path("firstAudioSeq").asLong());
+        assertEquals(sequence + frames, caption.path("lastAudioSeq").asLong());
+        assertEquals(captionSeq == 1 ? first : second, caption.path("text").asText());
+        for (int i = 0; i < frames; i++) {
+          var audio = Rav1Frame.decode(assertInstanceOf(byte[].class, client.next()), sequence);
+          assertEquals(++sequence, audio.sequence());
+        }
+      }
+      assertEquals("complete", client.event("output.stop").path("reason").asText());
+    }
+    socket.sendClose(1000, "done").join();
   }
 
   @Test
@@ -276,10 +365,129 @@ class RodakVoiceIntegrationTest {
         eq("rodak:7:voice-device:3"), eq(7), nullable(Consumer.class), any());
 
     Client replacement = new Client();
-    connect(DEVICE, "test-device-token", replacement);
+    var replacementSocket = connect(DEVICE, "test-device-token", replacement);
+    negotiate(replacementSocket, replacement, sessionOpen(16000, 60));
     assertEquals(4001, first.next());
     runtime.revoke(new Revoked(IDENTITY.id(), DEVICE, IDENTITY.version()));
     assertEquals(1008, replacement.next());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"给花浇水提醒时间到了！！！", "客厅湿度是 45%。"})
+  void committedInboxBodyIsSpokenInAnAuthenticatedCaptionedSession(String body) throws Exception {
+    NoticeReady event = announcement(body, null);
+    when(inbox.isAnnouncementCurrent(event)).thenReturn(true);
+    var invites = captureInvites();
+    publishNotice(event, true);
+    assertNull(invites.poll(300, TimeUnit.MILLISECONDS));
+    publishNotice(event, false);
+    long sequence = nextInvite(invites);
+
+    var client = new Client();
+    var socket = connect(DEVICE, "test-device-token", client);
+    negotiate(socket, client, announceOpen(sequence));
+    assertEquals(body, client.event("output.start").path("text").asText());
+    var caption = client.event("output.caption");
+    assertEquals(body, caption.path("text").asText());
+    assertEquals(1, caption.path("firstAudioSeq").asInt());
+    assertEquals(1, caption.path("lastAudioSeq").asInt());
+    assertEquals(1, Rav1Frame.decode(assertInstanceOf(byte[].class, client.next()), 0).sequence());
+    assertEquals("complete", client.event("output.stop").path("reason").asText());
+    assertEquals("announce-finished", client.event("session.end").path("reason").asText());
+    assertEquals(1000, client.next());
+    verify(tts).streamTextAudio(anyString(), eq(body), eq(7), eq(16000), eq(60), any());
+    verifyNoInteractions(router);
+  }
+
+  @Test
+  void busyPlaybackDoesNotReplaceConversationAndStaleTodoCannotBeClaimed() throws Exception {
+    NoticeReady event = announcement("复查报表提醒时间到了！！！", new TodoVersion(9, 123, 2));
+    when(inbox.isAnnouncementCurrent(event)).thenReturn(true);
+    var invites = captureInvites();
+    publishNotice(event, false);
+    long sequence = nextInvite(invites);
+
+    var conversation = new Client();
+    var active = connect(DEVICE, "test-device-token", conversation);
+    String session = negotiate(active, conversation, sessionOpen(16000, 60));
+    var busy = new Client();
+    var blocked = connect(DEVICE, "test-device-token", busy);
+    negotiate(blocked, busy, announceOpen(sequence));
+    assertEquals("announce-busy", busy.event("session.end").path("reason").asText());
+    assertEquals(1000, busy.next());
+    assertTrue(runtime.isConnected(DEVICE));
+    send(active, Map.of("event", "session.end", "sessionId", session));
+    assertEquals(1000, conversation.next());
+    long retry = nextInvite(invites);
+    assertNotEquals(sequence, retry);
+
+    when(inbox.isAnnouncementCurrent(event)).thenReturn(false);
+    var stale = new Client();
+    negotiate(connect(DEVICE, "test-device-token", stale), stale, announceOpen(retry));
+    assertEquals("announce-expired", stale.event("session.end").path("reason").asText());
+    assertEquals(1000, stale.next());
+    verifyNoInteractions(tts);
+  }
+
+  @Test
+  void offlineNoticeDoesNotPublishAPlaybackInvite() throws Exception {
+    when(mqtt.canAnnounce(any(Identity.class))).thenReturn(false);
+    publishNotice(announcement("离线提醒", null), false);
+    verify(mqtt, timeout(3000)).canAnnounce(any(Identity.class));
+    verify(mqtt, never()).announce(any(), anyLong(), any(), any());
+  }
+
+  private LinkedBlockingQueue<Long> captureInvites() {
+    when(mqtt.canAnnounce(any(Identity.class))).thenReturn(true);
+    var invites = new LinkedBlockingQueue<Long>();
+    when(mqtt.announce(any(Identity.class), anyLong(), any(Instant.class), any()))
+        .thenAnswer(call -> {
+          invites.add(call.getArgument(1));
+          return true;
+        });
+    return invites;
+  }
+
+  private static long nextInvite(LinkedBlockingQueue<Long> invites) throws InterruptedException {
+    Long seq = invites.poll(5, TimeUnit.SECONDS);
+    assertNotNull(seq);
+    return seq;
+  }
+
+  private static ObjectNode announceOpen(long sequence) throws Exception {
+    var open = sessionOpen(16000, 60);
+    open.withObject("/features").put("announce", true).put("announceSeq", sequence)
+        .put("output_caption", 1);
+    return open;
+  }
+
+  private static NoticeReady announcement(String body, TodoVersion todo) {
+    return new NoticeReady(8, IDENTITY.id(), DEVICE, 7, IDENTITY.version(), "notice-1", body, todo);
+  }
+
+  private void publishNotice(NoticeReady event, boolean rollback) {
+    // Exercise Spring transaction events without connecting this WebSocket test to a database.
+    var transactions = new TransactionTemplate(new AbstractPlatformTransactionManager() {
+      @Override
+      protected Object doGetTransaction() {
+        return new Object();
+      }
+
+      @Override
+      protected void doBegin(Object transaction, TransactionDefinition definition) {}
+
+      @Override
+      protected void doCommit(DefaultTransactionStatus status) {}
+
+      @Override
+      protected void doRollback(DefaultTransactionStatus status) {}
+    });
+    transactions.executeWithoutResult(status -> {
+      context.publishEvent(event);
+      if (rollback) {
+        status.setRollbackOnly();
+      }
+    });
   }
 
   @ParameterizedTest
@@ -394,7 +602,8 @@ class RodakVoiceIntegrationTest {
     assertNotEquals(busySequence, sequence);
 
     var announceOpen = sessionOpen(48000, 20);
-    announceOpen.withObject("/features").put("announce", true).put("announceSeq", sequence);
+    announceOpen.withObject("/features").put("announce", true).put("announceSeq", sequence)
+        .put("output_caption", 1);
     Client playback = new Client();
     connect(DEVICE, "test-device-token", playback).sendText(announceOpen.toString(), true).join();
     var playbackReady = JSON.readTree(assertInstanceOf(String.class, playback.next()));
@@ -555,6 +764,66 @@ class RodakVoiceIntegrationTest {
   }
 
   @ParameterizedTest
+  @ValueSource(strings = {"server-authoritative", "hybrid-fallback"})
+  void serverVadInterruptsPlaybackWithoutAnAbortEvent(String strategy) throws Exception {
+    doReturn(strategy).when(descriptor).preferredVadStrategy();
+    byte[] silence = opus(16000);
+    var firstReply = new AtomicBoolean(true);
+    var cancelled = new CountDownLatch(1);
+    var secondRecognitionStarted = new CountDownLatch(1);
+    var secondRecognitionResult = new CompletableFuture<String>();
+    var firstRecognition = new AtomicBoolean(true);
+    doAnswer(call -> {
+      if (firstRecognition.getAndSet(false)) {
+        return "语音输入";
+      }
+      secondRecognitionStarted.countDown();
+      return secondRecognitionResult.get(5, TimeUnit.SECONDS);
+    }).when(runtime).transcribe(nullable(String.class), any(), any());
+    when(tts.streamTextAudio(anyString(), anyString(), eq(7), eq(16000), eq(60), any()))
+        .thenAnswer(call -> {
+          Consumer<byte[]> output = call.getArgument(5);
+          output.accept(silence);
+          if (firstReply.getAndSet(false)) {
+            try {
+              new CountDownLatch(1).await(15, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+              cancelled.countDown();
+            }
+          }
+          return true;
+        });
+
+    var client = new Client();
+    var socket = connect(DEVICE, "test-device-token", client);
+    String session = negotiate(socket, client, sessionOpen(16000, 60));
+    send(socket, Map.of("event", "input.start", "sessionId", session, "mode", "realtime"));
+    long sequence = sendSpeechAndSilence(socket, 0);
+    long epoch = client.event("output.start").path("playbackEpoch").asLong();
+    assertInstanceOf(byte[].class, client.next());
+    for (int i = 0; i < 12; i++) {
+      socket.sendBinary(ByteBuffer.wrap(new Rav1Frame(++sequence, silence).encode()), true).join();
+    }
+    assertNull(client.messages.poll(250, TimeUnit.MILLISECONDS));
+
+    sendSpeechAndSilence(socket, sequence);
+    var stop = client.event("output.stop");
+    assertEquals(epoch, stop.path("playbackEpoch").asLong());
+    assertEquals("interrupted", stop.path("reason").asText());
+    assertTrue(cancelled.await(5, TimeUnit.SECONDS));
+    assertTrue(secondRecognitionStarted.await(5, TimeUnit.SECONDS));
+    send(socket, Map.of("event", "input.start", "sessionId", session, "mode", "realtime"));
+    verify(runtime, after(250).times(2)).startAsr(nullable(String.class), anyString());
+    secondRecognitionResult.complete("语音输入");
+    assertEquals(epoch + 1, client.event("output.start").path("playbackEpoch").asLong());
+    assertInstanceOf(byte[].class, client.next());
+    assertEquals("complete", client.event("output.stop").path("reason").asText());
+    socket.sendClose(1000, "done").join();
+    assertEquals(1000, client.next());
+  }
+
+  @ParameterizedTest
   @CsvSource({"server-authoritative, false", "server-authoritative, true",
       "hybrid-fallback, false"})
   void realtimeBargeInCapturesTheExistingUplinkAndKeepsItsOnset(String strategy,
@@ -688,6 +957,59 @@ class RodakVoiceIntegrationTest {
     assertCompleteReply(client, 1);
     verify(router, times(2)).responseWithSpeech(anyString(), anyString(), anyString(),
         anyString(), eq(7), nullable(Consumer.class), any());
+    socket.sendClose(1000, "done").join();
+    assertEquals(1000, client.next());
+  }
+
+  @Test
+  void emptyInterruptionLeavesTheOriginalReplyOnTheSameSocket() throws Exception {
+    controlVoiceTime();
+    var recognitionAttempts = new java.util.concurrent.atomic.AtomicInteger();
+    var interruptionRecognized = new CountDownLatch(1);
+    doAnswer(call -> {
+      if (recognitionAttempts.incrementAndGet() == 2) {
+        interruptionRecognized.countDown();
+        return " ";
+      }
+      return "语音输入";
+    }).when(runtime).transcribe(nullable(String.class), any(), any());
+    var firstReply = new AtomicBoolean(true);
+    var releaseReply = new CountDownLatch(1);
+    var cancelled = new AtomicBoolean();
+    when(router.responseWithSpeech(anyString(), anyString(), anyString(), anyString(), eq(7),
+        nullable(Consumer.class), any())).thenAnswer(call -> {
+          if (firstReply.getAndSet(false)) {
+            Consumer<TurnStage> progress = call.getArgument(5);
+            progress.accept(TurnStage.THINKING);
+            try {
+              assertTrue(releaseReply.await(10, TimeUnit.SECONDS));
+            } catch (InterruptedException e) {
+              cancelled.set(true);
+              throw new IllegalStateException("router interrupted", e);
+            }
+          }
+          return "语音回复";
+        });
+
+    var client = new Client();
+    var socket = connect(DEVICE, "test-device-token", client);
+    String session = negotiate(socket, client, progressOpen());
+    send(socket, Map.of("event", "input.start", "sessionId", session, "mode", "realtime"));
+    long sequence = sendSpeechAndSilence(socket, 0);
+    assertAccepted(client, session, 1);
+    assertProgress(client, session, 1, 1, "thinking");
+
+    sequence = sendSpeechAndSilence(socket, sequence);
+    assertTrue(interruptionRecognized.await(5, TimeUnit.SECONDS));
+    releaseReply.countDown();
+    assertCompleteReply(client, 1);
+    assertFalse(cancelled.get());
+
+    send(socket, Map.of("event", "input.start", "sessionId", session, "mode", "realtime"));
+    sendSpeechAndSilence(socket, sequence);
+    assertAccepted(client, session, 2);
+    assertProgress(client, session, 2, 1, "composing");
+    assertCompleteReply(client, 2);
     socket.sendClose(1000, "done").join();
     assertEquals(1000, client.next());
   }
@@ -1146,8 +1468,9 @@ class RodakVoiceIntegrationTest {
     }
   }
 
-  @Test
-  void abortCancelsLiveTextAndPrefetchedAudio() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void abortCancelsLiveTextAndPrefetchedAudio(boolean captions) throws Exception {
     var modelStopped = new CountDownLatch(1);
     var synthesisStopped = new CountDownLatch(1);
     var prefetched = new CountDownLatch(1);
@@ -1171,7 +1494,9 @@ class RodakVoiceIntegrationTest {
           Consumer<byte[]> audio = call.getArgument(5);
           if (text.equals("第一句。")) {
             audio.accept(new byte[] {1});
-            new CountDownLatch(1).await(5, TimeUnit.SECONDS);
+            if (!captions) {
+              new CountDownLatch(1).await(5, TimeUnit.SECONDS);
+            }
           } else if (text.equals("第二句。")) {
             prefetched.countDown();
             try {
@@ -1187,11 +1512,14 @@ class RodakVoiceIntegrationTest {
     var client = new Client();
     var socket = connect(DEVICE, "test-device-token", client);
     var open = sessionOpen(16000, 60);
-    open.withObject("/features").put("turn_accepted", 1);
+    open.withObject("/features").put("turn_accepted", 1).put("output_caption", captions ? 1 : 0);
     String session = negotiate(socket, client, open);
     sendUtterance(socket, session, 1);
     assertAccepted(client, session, 1);
     long epoch = client.event("output.start").path("playbackEpoch").asLong();
+    if (captions) {
+      assertEquals("第一句。", client.event("output.caption").path("text").asText());
+    }
     assertInstanceOf(byte[].class, client.next());
     assertTrue(prefetched.await(5, TimeUnit.SECONDS));
 
@@ -1459,6 +1787,7 @@ class RodakVoiceIntegrationTest {
 
   @Configuration(proxyBeanMethods = false)
   @Profile("rodak-voice-test")
+  @EnableTransactionManagement
   @ImportAutoConfiguration({ServletWebServerFactoryAutoConfiguration.class,
       DispatcherServletAutoConfiguration.class, WebMvcAutoConfiguration.class,
       WebSocketServletAutoConfiguration.class, JacksonAutoConfiguration.class,

@@ -22,14 +22,20 @@ package top.rslly.iot.services.agent;
 import org.quartz.CronExpression;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import top.rslly.iot.dao.*;
+import top.rslly.iot.models.ScheduleTaskMode;
+import top.rslly.iot.models.RodakDeviceEntity;
 import top.rslly.iot.models.TimeScheduleEntity;
-import top.rslly.iot.models.WxProductActiveEntity;
 import top.rslly.iot.models.WxUserEntity;
 import top.rslly.iot.param.request.TimeScheduleParam;
 import top.rslly.iot.param.request.TimeSchedulePutParam;
 import top.rslly.iot.param.response.TimeScheduleResponse;
 import top.rslly.iot.services.agent.TimeScheduleService;
+import top.rslly.iot.services.rodak.RodakConversation;
+import top.rslly.iot.services.rodak.RodakInboxService;
 
 import jakarta.annotation.Resource;
 import top.rslly.iot.utility.JwtTokenUtil;
@@ -40,10 +46,12 @@ import top.rslly.iot.utility.result.ResultCode;
 import top.rslly.iot.utility.result.ResultTool;
 
 import java.text.ParseException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
@@ -62,6 +70,10 @@ public class TimeScheduleServiceImpl implements TimeScheduleService {
   private WxUserRepository wxUserRepository;
   @Resource
   private UserRepository userRepository;
+  @Resource
+  private RodakDeviceRepository rodakDevices;
+  @Resource
+  private RodakInboxService rodakInbox;
 
   @Override
   public List<TimeScheduleEntity> findAllByAppidAndOpenid(String appid, String openid) {
@@ -138,132 +150,160 @@ public class TimeScheduleServiceImpl implements TimeScheduleService {
         .collect(Collectors.toMap(product -> product.getId(), product -> product.getProductName(),
             (first, second) -> first));
     Date evaluationTime = new Date();
+    var deviceIds = result.stream().filter(row -> RodakConversation.isRodakSchedule(row.getAppid()))
+        .map(TimeScheduleEntity::getOpenid).distinct().toList();
+    Map<String, String> deviceKeys = deviceIds.isEmpty() ? Map.of()
+        : rodakDevices.findAllByDeviceUuidIn(deviceIds).stream()
+            .collect(Collectors.toMap(RodakDeviceEntity::getDeviceUuid,
+                RodakDeviceEntity::getDeviceKey));
+    var todoIds = result.stream().filter(RodakConversation::isNativeTodo)
+        .map(TimeScheduleEntity::getId).toList();
+    Map<Integer, Long> todoWakeTimes =
+        todoIds.isEmpty() ? Map.of() : rodakInbox.todoWakeTimes(todoIds);
     List<TimeScheduleResponse> resultResponse = result.stream()
-        .map(schedule -> toResponse(schedule, productNames, evaluationTime))
+        .map(schedule -> toResponse(schedule, productNames, deviceKeys, todoWakeTimes,
+            evaluationTime))
         .toList();
     return ResultTool.success(resultResponse);
   }
 
   @Override
-  @Transactional(rollbackFor = Exception.class)
-  public JsonResult<?> postTimeSchedule(TimeScheduleParam timeScheduleParam) {
-    if (productRepository.findAllById(timeScheduleParam.getProductId()).isEmpty()) {
+  @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+  public JsonResult<?> postTimeSchedule(TimeScheduleParam param) {
+    int productId = param.getProductId();
+    var mode = ScheduleTaskMode.resolve(param.getTaskMode(), param.getExec());
+    String cron = param.getCron().trim();
+    String command = normalizeExecCommand(mode, param.getExecCommand());
+    if (mode == null || command == null || !CronExpression.isValidExpression(cron)
+        || productRepository.findAllById(productId).isEmpty()) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
-
-    List<WxProductActiveEntity> wxProductActiveEntityList =
-        wxProductActiveRepository.findAllByProductId(timeScheduleParam.getProductId());
-
-    if (wxProductActiveEntityList.isEmpty()) {
-      return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
-    }
-
-    String taskName = timeScheduleParam.getTaskName().trim();
-    String cron = timeScheduleParam.getCron().trim();
-    String execCommand = normalizeExecCommand(timeScheduleParam.getExec(),
-        timeScheduleParam.getExecCommand());
-    if (!isValidCronExpression(cron)
-        || Boolean.TRUE.equals(timeScheduleParam.getExec()) && execCommand == null) {
-      return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
-    }
-
-    List<TimeScheduleEntity> saveList = new ArrayList<>();
-
-    for (WxProductActiveEntity wxProductActiveEntity : wxProductActiveEntityList) {
-
-      String appid = wxProductActiveEntity.getAppid();
-      String openid = wxProductActiveEntity.getOpenid();
-
-      // 判断任务是否已存在
-      if (!timeScheduleRepository
-          .findAllByAppidAndOpenidAndTaskName(appid, openid, taskName)
-          .isEmpty()) {
-        continue; // 已存在则跳过当前用户
+    String name = param.getTaskName().trim();
+    if (param.getRodakDeviceId() != null) {
+      if (mode != ScheduleTaskMode.TODO) {
+        return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
       }
-
-      TimeScheduleEntity timeScheduleEntity = new TimeScheduleEntity();
-      timeScheduleEntity.setAppid(appid);
-      timeScheduleEntity.setOpenid(openid);
-      timeScheduleEntity.setTaskName(taskName);
-      timeScheduleEntity.setCron(cron);
-      timeScheduleEntity.setExec(timeScheduleParam.getExec().toString());
-      timeScheduleEntity.setProductId(timeScheduleParam.getProductId());
-
-      timeScheduleEntity.setExecCommand(execCommand);
-
-      String groupName = appid + ":" + openid;
-      String chatId = appid + openid;
-
-      QuartzManager.addJob(
-          timeScheduleEntity.getTaskName(),
-          groupName,
-          timeScheduleEntity.getTaskName(),
-          groupName,
-          RemindJob.class,
-          timeScheduleEntity.getCron(),
-          openid,
-          appid,
-          timeScheduleEntity.getExec(),
-          chatId,
-          timeScheduleEntity.getProductId(),
-          timeScheduleEntity.getExecCommand());
-
-      saveList.add(timeScheduleEntity);
+      var device = rodakDevices.findLockedByDeviceUuid(param.getRodakDeviceId())
+          .filter(row -> row.getProductId() == productId && "ACTIVE".equals(row.getStatus()));
+      if (device.isEmpty()) {
+        return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
+      }
+      var target = device.get();
+      var schedule = newSchedule(RodakConversation.scheduleAppId(target.getTokenVersion()),
+          target.getDeviceUuid(), productId, name, cron, mode, command);
+      return saveNewTodo(schedule) ? ResultTool.success(List.of(schedule))
+          : ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
-
-    // 批量保存
-    if (saveList.isEmpty()) {
-      return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
+    List<TimeScheduleEntity> saved = new ArrayList<>();
+    for (var recipient : wxProductActiveRepository.findAllByProductId(productId)) {
+      String appid = recipient.getAppid();
+      String openid = recipient.getOpenid();
+      if (timeScheduleRepository.findAllByAppidAndOpenidAndTaskName(appid, openid, name)
+          .isEmpty()) {
+        var schedule = newSchedule(appid, openid, productId, name, cron, mode, command);
+        addLegacyJob(schedule);
+        saved.add(schedule);
+      }
     }
+    return saved.isEmpty() ? ResultTool.fail(ResultCode.PARAM_NOT_VALID)
+        : ResultTool.success(timeScheduleRepository.saveAll(saved));
+  }
 
-    var res = timeScheduleRepository.saveAll(saveList);
+  @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+  public boolean createRodakTodo(TimeScheduleEntity schedule) {
+    return saveNewTodo(schedule);
+  }
 
-    return ResultTool.success(res);
+  private boolean saveNewTodo(TimeScheduleEntity schedule) {
+    String openid = schedule.getOpenid();
+    String appid = schedule.getAppid();
+    long version = RodakConversation.scheduleBindingVersion(appid);
+    Long due = nextDue(schedule.getCron());
+    if (due == null || rodakDevices.findLockedByDeviceUuid(openid).isEmpty()
+        || !rodakInbox.isRecipient(openid, schedule.getProductId(), version)
+        || !timeScheduleRepository.findAllLockedByAppidAndOpenidAndTaskName(
+            appid, openid, schedule.getTaskName()).isEmpty()) {
+      return false;
+    }
+    var saved = timeScheduleRepository.saveAndFlush(schedule);
+    rodakInbox.saveTodo(saved, due);
+    return true;
   }
 
   @Override
-  @Transactional(rollbackFor = Exception.class)
-  public JsonResult<?> putTimeSchedule(TimeSchedulePutParam timeSchedulePutParam) {
-    List<TimeScheduleEntity> timeScheduleEntityList =
-        timeScheduleRepository.findAllById(timeSchedulePutParam.getId());
-    if (timeScheduleEntityList.isEmpty()) {
+  @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+  public JsonResult<?> putTimeSchedule(TimeSchedulePutParam param) {
+    var existing = lockSchedule(param.getId());
+    if (existing.isEmpty()) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
-    String cron = timeSchedulePutParam.getCron().trim();
-    String execCommand = normalizeExecCommand(timeSchedulePutParam.getExec(),
-        timeSchedulePutParam.getExecCommand());
-    if (!isValidCronExpression(cron)
-        || Boolean.TRUE.equals(timeSchedulePutParam.getExec()) && execCommand == null) {
+    var schedule = existing.get();
+    boolean wasNative = RodakConversation.isNativeTodo(schedule);
+    var mode = ScheduleTaskMode.resolve(param.getTaskMode(), param.getExec());
+    if (param.getTaskMode() == null && Boolean.FALSE.equals(param.getExec())
+        && ScheduleTaskMode.stored(schedule.getExec()) == ScheduleTaskMode.TODO) {
+      mode = ScheduleTaskMode.TODO;
+    }
+    String cron = param.getCron().trim();
+    String command = normalizeExecCommand(mode, param.getExecCommand());
+    if (mode == null || command == null || !CronExpression.isValidExpression(cron)) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
-    TimeScheduleEntity timeScheduleEntity = timeScheduleEntityList.getFirst();
-    timeScheduleEntity.setCron(cron);
-    timeScheduleEntity.setExecCommand(execCommand);
-    timeScheduleEntity.setExec(timeSchedulePutParam.getExec().toString());
-    String groupName = timeScheduleEntity.getAppid() + ":" + timeScheduleEntity.getOpenid();
-    String taskName = timeScheduleEntity.getTaskName();
-    String chatId = timeScheduleEntity.getAppid() + timeScheduleEntity.getOpenid();
-    QuartzManager.removeJob(taskName, groupName, taskName, groupName);
-    QuartzManager.addJob(timeScheduleEntity.getTaskName(), groupName,
-        timeScheduleEntity.getTaskName(), groupName,
-        RemindJob.class, timeScheduleEntity.getCron(), timeScheduleEntity.getOpenid(),
-        timeScheduleEntity.getAppid(), timeScheduleEntity.getExec(),
-        chatId, timeScheduleEntity.getProductId(), timeScheduleEntity.getExecCommand());
-    var res = timeScheduleRepository.save(timeScheduleEntity);
-    return ResultTool.success(res);
+    boolean cronChanged = !cron.equals(schedule.getCron());
+    boolean willBeNative = mode == ScheduleTaskMode.TODO
+        && RodakConversation.isRodakSchedule(schedule.getAppid());
+    if (willBeNative && (!wasNative || cronChanged)) {
+      Long due = nextDue(cron);
+      if (due == null || !rodakInbox.isRecipient(schedule.getOpenid(), schedule.getProductId(),
+          RodakConversation.scheduleBindingVersion(schedule.getAppid()))) {
+        return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
+      }
+      rodakInbox.saveTodo(schedule, due);
+    } else if (wasNative && !willBeNative) {
+      rodakInbox.withdrawTodo(schedule);
+    }
+    schedule.setCron(cron);
+    schedule.setExecCommand(command);
+    schedule.setExec(mode.value());
+    var result = timeScheduleRepository.save(schedule);
+    if (!willBeNative || !wasNative) {
+      afterCommit(() -> {
+        if (!wasNative) {
+          removeLegacyJob(schedule);
+        }
+        if (!willBeNative) {
+          addLegacyJob(schedule);
+        }
+      });
+    }
+    return ResultTool.success(result);
   }
 
   @Override
-  @Transactional(rollbackFor = Exception.class)
+  @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
   public JsonResult<?> deleteTimeSchedule(int id) {
-    if (timeScheduleRepository.findAllById(id).isEmpty()) {
+    var schedule = lockSchedule(id).orElse(null);
+    if (schedule == null) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
-    var res = timeScheduleRepository.deleteAllById(id);
-    String groupName = res.get(0).getAppid() + ":" + res.get(0).getOpenid();
-    String taskName = res.get(0).getTaskName();
-    QuartzManager.removeJob(taskName, groupName, taskName, groupName);
-    return ResultTool.success(res);
+    deleteSchedule(schedule);
+    return ResultTool.success(List.of(schedule));
+  }
+
+  @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+  public void cancelSchedule(String appid, String openid, String name) {
+    lockRecipient(appid, openid);
+    timeScheduleRepository.findAllLockedByAppidAndOpenidAndTaskName(appid, openid, name)
+        .forEach(this::deleteSchedule);
+  }
+
+  private void deleteSchedule(TimeScheduleEntity schedule) {
+    if (RodakConversation.isNativeTodo(schedule)) {
+      rodakInbox.withdrawTodo(schedule);
+    } else {
+      afterCommit(() -> removeLegacyJob(schedule));
+    }
+    timeScheduleRepository.delete(schedule);
   }
 
   @Override
@@ -275,36 +315,98 @@ public class TimeScheduleServiceImpl implements TimeScheduleService {
   @Override
   @Transactional(rollbackFor = Exception.class)
   public void deleteByAppidAndOpenidAndTaskName(String appid, String openid, String taskName) {
-    timeScheduleRepository.deleteByAppidAndOpenidAndTaskName(appid, openid, taskName);
+    lockRecipient(appid, openid);
+    var expired = timeScheduleRepository.findAllLockedByAppidAndOpenidAndTaskName(
+        appid, openid, taskName).stream().filter(row -> !RodakConversation.isNativeTodo(row))
+        .toList();
+    timeScheduleRepository.deleteAll(expired);
   }
 
-  private boolean isValidCronExpression(String cron) {
+  private Optional<TimeScheduleEntity> lockSchedule(int id) {
+    return timeScheduleRepository.findRecipient(id).flatMap(owner -> {
+      lockRecipient(owner.getAppid(), owner.getOpenid());
+      return timeScheduleRepository.findLockedById(id);
+    });
+  }
+
+  private void lockRecipient(String appid, String openid) {
+    if (RodakConversation.isRodakSchedule(appid)) {
+      rodakDevices.findLockedByDeviceUuid(openid);
+    }
+  }
+
+  private static TimeScheduleEntity newSchedule(String appid, String openid, int productId,
+      String name, String cron, ScheduleTaskMode mode, String command) {
+    var schedule = new TimeScheduleEntity();
+    schedule.setAppid(appid);
+    schedule.setOpenid(openid);
+    schedule.setProductId(productId);
+    schedule.setTaskName(name);
+    schedule.setCron(cron);
+    schedule.setExec(mode.value());
+    schedule.setExecCommand(command);
+    return schedule;
+  }
+
+  private static Long nextDue(String cron) {
     try {
-      return CronExpression.isValidExpression(cron);
-    } catch (Exception e) {
-      return false;
-    }
-  }
-
-  private String normalizeExecCommand(Boolean exec, String execCommand) {
-    if (Boolean.FALSE.equals(exec)) {
-      return "";
-    }
-    if (execCommand == null || execCommand.isBlank()) {
+      var next = new CronExpression(cron).getNextValidTimeAfter(new Date());
+      return next == null ? null : next.toInstant().getEpochSecond();
+    } catch (ParseException e) {
       return null;
     }
-    return execCommand.trim();
+  }
+
+  private static void addLegacyJob(TimeScheduleEntity schedule) {
+    String name = schedule.getTaskName();
+    String group = schedule.getAppid() + ":" + schedule.getOpenid();
+    String chat = RodakConversation.scheduleChatId(schedule.getAppid(), schedule.getOpenid(),
+        schedule.getProductId());
+    QuartzManager.addJob(name, group, name, group, RemindJob.class, schedule.getCron(),
+        schedule.getOpenid(), schedule.getAppid(), schedule.getExec(), chat,
+        schedule.getProductId(),
+        schedule.getExecCommand());
+  }
+
+  private static void removeLegacyJob(TimeScheduleEntity schedule) {
+    String name = schedule.getTaskName();
+    String group = schedule.getAppid() + ":" + schedule.getOpenid();
+    QuartzManager.removeJob(name, group, name, group);
+  }
+
+  private static void afterCommit(Runnable work) {
+    TransactionSynchronizationManager
+        .registerSynchronization(new TransactionSynchronization() {
+          @Override
+          public void afterCommit() {
+            work.run();
+          }
+        });
+  }
+
+  private String normalizeExecCommand(ScheduleTaskMode mode, String command) {
+    if (mode != ScheduleTaskMode.EXECUTE) {
+      return "";
+    }
+    return command == null || command.isBlank() ? null : command.trim();
   }
 
   private TimeScheduleResponse toResponse(TimeScheduleEntity schedule,
-      Map<Integer, String> productNames, Date evaluationTime) {
+      Map<Integer, String> productNames, Map<String, String> deviceKeys,
+      Map<Integer, Long> todoWakeTimes, Date evaluationTime) {
     TimeScheduleResponse response = new TimeScheduleResponse();
     response.setId(schedule.getId());
     response.setAppid(schedule.getAppid());
     response.setOpenid(schedule.getOpenid());
     response.setTaskName(schedule.getTaskName());
     response.setCron(schedule.getCron());
-    response.setExec(Boolean.parseBoolean(schedule.getExec()));
+    var mode = ScheduleTaskMode.stored(schedule.getExec());
+    response.setExec(mode == ScheduleTaskMode.EXECUTE);
+    response.setTaskMode(mode.value());
+    if (RodakConversation.isRodakSchedule(schedule.getAppid())) {
+      response.setRodakDeviceId(schedule.getOpenid());
+      response.setRodakDeviceKey(deviceKeys.get(schedule.getOpenid()));
+    }
     response.setExecCommand(schedule.getExecCommand());
     response.setProductId(schedule.getProductId());
     response.setProductName(productNames.get(schedule.getProductId()));
@@ -317,7 +419,10 @@ public class TimeScheduleServiceImpl implements TimeScheduleService {
 
     try {
       CronExpression expression = new CronExpression(schedule.getCron());
-      Date nextFireTime = expression.getNextValidTimeAfter(evaluationTime);
+      Long todoWake = todoWakeTimes.get(schedule.getId());
+      Date nextFireTime = RodakConversation.isNativeTodo(schedule)
+          ? todoWake == null ? null : Date.from(Instant.ofEpochSecond(todoWake))
+          : expression.getNextValidTimeAfter(evaluationTime);
       response.setCronValid(true);
       response.setNextEvalTime(nextFireTime == null ? null : nextFireTime.toInstant().toString());
     } catch (ParseException e) {

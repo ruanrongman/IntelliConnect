@@ -145,7 +145,10 @@ public class DescriptionUtil {
     JSONObject jsonObject = new JSONObject();
     var result = timeScheduleService.findAllByAppidAndOpenid(appid, openid);
     for (var s : result) {
-      jsonObject.put(s.getTaskName(), s.getCron());
+      var task = new JSONObject();
+      task.put("cron", s.getCron());
+      task.put("taskMode", top.rslly.iot.models.ScheduleTaskMode.stored(s.getExec()).value());
+      jsonObject.put(s.getTaskName(), task);
     }
     return jsonObject.toJSONString();
   }

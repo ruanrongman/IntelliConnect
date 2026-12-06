@@ -332,6 +332,32 @@ class McpProtocolDealTest {
   }
 
   @Test
+  void legacyOnlyDeviceMatchesConcurrentCallsByRequestId() throws Exception {
+    Peer device = new Peer(false);
+    device.start(true);
+    JSONObject initialize = device.take("initialize");
+    JSONObject list = device.take("tools/list");
+    assertNotEquals(initialize.get("id"), list.get("id"));
+    assertFalse(list.getJSONObject("params").containsKey("_meta"));
+
+    device.initialized(initialize, "2024-11-05");
+    device.tools(list, List.of("first", "second"), null);
+    assertEquals(List.of("first", "second"), catalogNames());
+
+    CompletableFuture<String> firstResult = device.call("first", 5);
+    JSONObject firstCall = device.take("tools/call");
+    CompletableFuture<String> secondResult = device.call("second", 5);
+    JSONObject secondCall = device.take("tools/call");
+    assertNotEquals(firstCall.get("id"), secondCall.get("id"));
+
+    device.success(secondCall, "second-result");
+    assertTrue(secondResult.get(2, TimeUnit.SECONDS).contains("second-result"));
+    assertFalse(firstResult.isDone());
+    device.success(firstCall, "first-result");
+    assertTrue(firstResult.get(2, TimeUnit.SECONDS).contains("first-result"));
+  }
+
+  @Test
   void discoveryTimeoutDoesNotFallBackAndLateReplyCannotRestartWarmup() throws Exception {
     Peer device = new Peer(false);
     device.start();
@@ -474,10 +500,14 @@ class McpProtocolDealTest {
     }
 
     private void start() {
+      start(false);
+    }
+
+    private void start(boolean legacyOnly) {
       if (endpoint) {
         protocol.startEndpoint(SERVER, CHAT, session, () -> true);
       } else {
-        protocol.startDevice(SERVER, CHAT, session, false,
+        protocol.startDevice(SERVER, CHAT, session, legacyOnly,
             "https://vision.example/describe", "Bearer device-test-token", () -> true,
             outgoing::add);
       }

@@ -65,6 +65,7 @@ Protocol-Version: 1
 | 服务端 → 设备 | `turn.accepted` | `turnId` 为正整数。识别到非空输入并决定回答时发送一次。每次建立会话时从 `1` 开始，仅已确认的轮次占用序号。 |
 | 服务端 → 设备 | `turn.progress` | 当前轮的 `turnId`、从 `1` 开始递增的 `seq` 和 `stage`。阶段包括 `thinking`（开始模型路由）、`tool`（开始分派工具）和 `composing`（开始准备最终回复）。 |
 | 服务端 → 设备 | `output.start` | `text` 为开始播放时可用的回复文本，流式回复通常为首句。`playbackEpoch` 标识此次输出。第一帧下行音频随后到达。 |
+| 服务端 → 设备 | `output.caption` | 协商后发送，指明一段朗读文字及其对应的 RAV1 帧范围。 |
 | 服务端 → 设备 | `output.stop` | `reason` 和 `playbackEpoch` 标识输出结束，例如 `complete`、`interrupted`、`timeout` 或 `error`。 |
 | 设备 → 服务端 | `playback.abort` | `reason` 必填，建议携带当前 `playbackEpoch`。旧批次的打断会被忽略。 |
 | 双向 | `session.end` | 可带 `reason`。服务端发出结束事件后会正常关闭连接。 |
@@ -86,7 +87,7 @@ Protocol-Version: 1
 
 流式回复按标点分句，首句就绪即可合成，同时最多预取下一句。音频按原句顺序发送，整轮共用一个 `playbackEpoch`。收到完整文本后补读尚未播放的尾段。
 
-实时收音在等待回复和播放期间可继续上传音频。服务端 VAD 在等待回复时检测到新语音，会取消正在处理的轮次，并用最近的上行音频接续收音。播放期间收到当前播放批次的语音打断时，服务端停止下行音频并接续收音。
+实时收音在等待回复和播放期间可继续上传音频。等待回复时，服务端检测到插话后继续处理旧回复，直到插话识别出文字才切换到新轮次。播放期间，服务端 VAD 检测到持续人声，或设备发来当前播放批次的语音打断时，服务端发送 `output.stop`（`reason` 为 `interrupted`），停止下行音频并接续收音。
 
 例如服务端发送下列播放起始事件。用户打断时，设备可在同一会话用相同 `playbackEpoch` 发送第二条事件。
 
@@ -97,6 +98,23 @@ Protocol-Version: 1
 ```json
 {"event":"playback.abort","sessionId":"<session-id>","playbackEpoch":1,"reason":"user-interrupt"}
 ```
+
+## 回复字幕
+
+当 Bootstrap 或设备凭据响应的 `realtimeVoice.features` 包含 `"output_caption"` 时，固件可在普通语音或[主动播报会话](announce.md)的 `session.open.features` 增加整数 `"output_caption": 1`。省略该字段或填 `0` 时，服务端继续发送 `output.start.text`，固件可在文本足够短时显示它。纯音乐播报只有音频。
+
+```json
+{"event":"output.caption","sessionId":"<session-id>","playbackEpoch":1,"captionSeq":1,"firstAudioSeq":1,"lastAudioSeq":32,"text":"明天北京晴，气温 6 到 18 度。"}
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `sessionId`、`playbackEpoch` | 与本次播放的 `output.start` 一致。 |
+| `captionSeq` | 字幕序号，每个播放批次从 `1` 开始递增。 |
+| `firstAudioSeq`、`lastAudioSeq` | 对应朗读片段的首尾 RAV1 下行帧，包含两端。同一批次内的区间递增且互不重叠。 |
+| `text` | 该片段的朗读文字，去掉首尾空白后非空，最多 48 个 Unicode 码点和 192 个 UTF-8 字节。 |
+
+服务端先发送 `output.start`，再在每个字幕片段的首帧前发送 `output.caption`。设备实际播放到对应首帧时切换字幕，并在打断、播放结束或会话断开时清空。协商成功后，固件只用 `output.caption` 更新字幕。下一轮播放批次重新编号字幕，下行 RAV1 帧序号继续递增。
 
 ## VAD 与输入边界
 
@@ -128,6 +146,7 @@ Protocol-Version: 1
 | 协议格式错误 | 例如会话 ID 不匹配、序号重复或音频头无效，返回 `invalid-canonical-event`、`retryable: false`，并关闭为 `1002`。 |
 | 服务短暂不可用 | 例如 `voice-busy`、`tts-failed`、`turn-timeout` 或关闭码 `1011`。设备按 `retryable` 和固件重连策略处理。 |
 | 新版轮次超时或回复为空 | 超时发送 `voice-turn-timeout`。接受后回复为空发送 `voice-turn-no-reply`。两者均为 `retryable: false`，随后关闭会话。 |
+| 插话识别为空 | 等待回复期间的插话识别为空时，继续原来的回复。已取消旧轮次且设备仍在等待已接受的回复时，返回 `voice-input-not-recognized` 和 `retryable: true`。 |
 | 连接被替换 | 同一设备建立新连接后，旧连接关闭为 `4001`，旧连接停止重试。 |
 
 打开后约 10 秒未完成 `session.open` 时服务端会关闭连接。未启用 `turn_accepted` 的普通轮次超时为 90 秒。启用后，语音识别、路由和等待首帧的上限分别为 20、90 和 20 秒。接受轮次后，`output.start`、`error` 或 `session.end` 须在 120 秒内到达，进度事件不延长时限。开始播放后，连续 20 秒没有新的 RAV1 音频帧时发送 `output.stop`。需要重连时重新获取有效凭据，建立新的 WebSocket 并从 `session.open` 开始。同一入口也可承载仅播放的 [主动播报会话](announce.md)。

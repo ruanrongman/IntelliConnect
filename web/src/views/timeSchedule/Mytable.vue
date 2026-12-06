@@ -25,17 +25,28 @@
           <a-tag v-else>无后续执行</a-tag>
         </template>
 
-        <template v-else-if="column.key === 'exec'">
-          <a-tag :color="record.exec ? 'blue' : 'green'">
-            {{ record.exec ? '执行命令' : '仅提醒' }}
+        <template v-else-if="column.key === 'taskMode'">
+          <a-tag :color="modeColors[record.taskMode]">
+            {{ scheduleModeLabel(record.taskMode) }}
           </a-tag>
         </template>
 
         <template v-else-if="column.key === 'execCommand'">
-          <a-tooltip v-if="record.exec && record.execCommand" :title="record.execCommand">
+          <a-tooltip
+            v-if="record.taskMode === 'execute' && record.execCommand"
+            :title="record.execCommand"
+          >
             <span class="ellipsis">{{ record.execCommand }}</span>
           </a-tooltip>
           <span v-else class="muted">—</span>
+        </template>
+
+        <template v-else-if="column.key === 'delivery'">
+          {{
+            record.rodakDeviceId
+              ? `Rodak · ${record.rodakDeviceKey || record.rodakDeviceId}`
+              : '微信提醒'
+          }}
         </template>
 
         <template v-else-if="column.key === 'productName'">
@@ -93,14 +104,10 @@
       </a-form-item>
 
       <a-form-item label="任务类型">
-        <a-switch
-          v-model:checked="editForm.exec"
-          checked-children="执行命令"
-          un-checked-children="仅提醒"
-        />
+        <a-select v-model:value="editForm.taskMode" :options="taskModeOptions" />
       </a-form-item>
 
-      <a-form-item v-if="editForm.exec" label="执行命令" required>
+      <a-form-item v-if="editForm.taskMode === 'execute'" label="执行命令" required>
         <a-textarea
           v-model:value="editForm.execCommand"
           :maxlength="255"
@@ -127,6 +134,7 @@ import { DeleteOutlined, EditOutlined, SettingOutlined } from '@ant-design/icons
 import { useRouter } from 'vue-router'
 import { deleteTimeSchedule, putTimeSchedule } from '@/api/timeSchedule'
 import CronEditor from './CronEditor.vue'
+import { scheduleMode, scheduleModeLabel, taskModeOptions } from './taskMode'
 
 const props = defineProps({
   schedules: {
@@ -150,7 +158,7 @@ const editForm = reactive({
   id: null,
   taskName: '',
   cron: '',
-  exec: false,
+  taskMode: 'remind',
   execCommand: '',
 })
 
@@ -165,7 +173,8 @@ const columns = [
     key: 'nextEvalTime',
     width: 190,
   },
-  { title: '任务类型', dataIndex: 'exec', key: 'exec', width: 110 },
+  { title: '任务类型', dataIndex: 'taskMode', key: 'taskMode', width: 110 },
+  { title: '投递渠道', key: 'delivery', width: 210, ellipsis: true },
   { title: '执行命令', dataIndex: 'execCommand', key: 'execCommand', width: 180 },
   { title: 'AppID', dataIndex: 'appid', key: 'appid', width: 160, ellipsis: true },
   { title: 'OpenID', dataIndex: 'openid', key: 'openid', width: 160, ellipsis: true },
@@ -175,9 +184,10 @@ const columns = [
 const dataSource = computed(() =>
   props.schedules.map((item) => ({
     ...item,
-    exec: item.exec === true || item.exec === 'true',
+    taskMode: scheduleMode(item),
   }))
 )
+const modeColors = { remind: 'green', execute: 'blue', todo: 'purple' }
 
 const formatNextTime = (value) => {
   const time = dayjs(value)
@@ -189,7 +199,7 @@ const handleEdit = (record) => {
     id: record.id,
     taskName: record.taskName,
     cron: record.cron,
-    exec: record.exec,
+    taskMode: record.taskMode,
     execCommand: record.execCommand || '',
   })
   editVisible.value = true
@@ -201,12 +211,12 @@ const handleEditCancel = () => {
 
 const handleEditSubmit = async () => {
   const cron = editForm.cron.trim()
-  const execCommand = editForm.exec ? editForm.execCommand.trim() : ''
+  const execCommand = editForm.taskMode === 'execute' ? editForm.execCommand.trim() : ''
   if (!cron) {
     message.error('Cron 表达式不能为空')
     return
   }
-  if (editForm.exec && !execCommand) {
+  if (editForm.taskMode === 'execute' && !execCommand) {
     message.error('执行命令不能为空')
     return
   }
@@ -216,7 +226,7 @@ const handleEditSubmit = async () => {
     const response = await putTimeSchedule({
       id: editForm.id,
       cron,
-      exec: editForm.exec,
+      taskMode: editForm.taskMode,
       execCommand,
     })
     const { errorCode, errorMsg } = response.data

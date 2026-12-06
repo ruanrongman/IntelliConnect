@@ -25,11 +25,15 @@ import com.alibaba.fastjson.JSONObject;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.quartz.CronExpression;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import top.rslly.iot.models.TimeScheduleEntity;
+import top.rslly.iot.models.ScheduleTaskMode;
 import top.rslly.iot.services.agent.TimeScheduleServiceImpl;
+import top.rslly.iot.services.rodak.RodakConversation;
+import top.rslly.iot.services.rodak.RodakInboxService;
 import top.rslly.iot.services.wechat.WxProductActiveServiceImpl;
 import top.rslly.iot.utility.QuartzCronDateUtils;
 import top.rslly.iot.utility.QuartzManager;
@@ -41,6 +45,7 @@ import top.rslly.iot.utility.ai.ModelMessageRole;
 import top.rslly.iot.utility.ai.llm.LLM;
 import top.rslly.iot.utility.ai.prompts.ScheduleToolPrompt;
 import top.rslly.iot.utility.ai.toolAgent.AgentEventSourceListener;
+import top.rslly.iot.utility.smartVoice.rodak.RodakVoiceRuntime;
 
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
@@ -69,11 +74,15 @@ public class ScheduleTool implements BaseTool<String> {
   private boolean speedUp;
   private String name = "scheduleTool";
   private String description = """
-      Used for schedule management and reminder tasks, you can query, cancel, and set schedules.
+      Set, query or cancel reminder, command execution or to-do schedules.
       Args: User's schedule management needs.(str)
       """;
   @Autowired
   private TimeScheduleServiceImpl timeScheduleService;
+  @Autowired
+  private ObjectProvider<RodakVoiceRuntime> rodakVoice;
+  @Autowired
+  private RodakInboxService rodakInbox;
   // 添加锁和条件变量映射
   private final Map<String, Lock> lockMap = new ConcurrentHashMap<>();
   private final Map<String, Condition> conditionMap = new ConcurrentHashMap<>();
@@ -90,6 +99,16 @@ public class ScheduleTool implements BaseTool<String> {
     String openid = (String) globalMessage.get("openId");
     String chatId = (String) globalMessage.get("chatId");
     String appid = (String) globalMessage.get("microappid");
+    var runtime = chatId == null ? null : rodakVoice.getIfAvailable();
+    var device = runtime == null ? null : runtime.deviceForTurn(chatId);
+    if (device != null) {
+      if (device.productId() != productId
+          || !rodakInbox.isRecipient(device.id(), productId, device.version())) {
+        return "当前设备无法接收定时任务通知。";
+      }
+      appid = RodakConversation.scheduleAppId(device.version());
+      openid = device.id();
+    }
     Map<String, Queue<String>> queueMap =
         (Map<String, Queue<String>>) globalMessage.get("queueMap");
     var queue = queueMap.get(chatId);
@@ -247,9 +266,9 @@ public class ScheduleTool implements BaseTool<String> {
     String exec = jsonObject.getString("exec");
     String execCommand = jsonObject.getString("exec_command");
     String cron = "";
-    if (taskType.equals("set")) {
+    if ("set".equals(taskType)) {
       String timeStr = jsonObject.getString("time");
-      if (repeat.equals("true")) {
+      if ("true".equals(repeat)) {
         cron = jsonObject.getString("cron");
       } else {
         var time = formatter.parse(timeStr);
@@ -259,8 +278,12 @@ public class ScheduleTool implements BaseTool<String> {
           throw new IcAiException("time is too near");
         cron = QuartzCronDateUtils.getCron(time);
       }
-      if (!exec.equals("true") && !exec.equals("false")) {
-        throw new IcAiException("exec is not true or false");
+      Boolean legacyExec = "true".equals(exec) ? Boolean.TRUE
+          : "false".equals(exec) ? Boolean.FALSE : null;
+      var mode = ScheduleTaskMode.resolve(jsonObject.getString("taskMode"), legacyExec);
+      if (mode == null || taskName == null || taskName.isBlank() || taskName.length() > 255
+          || mode == ScheduleTaskMode.EXECUTE && (execCommand == null || execCommand.isBlank())) {
+        throw new IcAiException("invalid schedule task");
       }
       if (!isValidCronExpression(cron)) {
         throw new IcAiException("cron error");
@@ -274,22 +297,30 @@ public class ScheduleTool implements BaseTool<String> {
         timeScheduleEntity.setCron(cron);
         timeScheduleEntity.setAppid(appid);
         timeScheduleEntity.setProductId(productId);
-        timeScheduleEntity.setExec(exec);
-        if (execCommand == null) {
+        timeScheduleEntity.setExec(mode.value());
+        if (mode != ScheduleTaskMode.EXECUTE) {
           execCommand = "";
         }
         if (execCommand.length() > 254) {
           execCommand = execCommand.substring(0, 254);
         }
         timeScheduleEntity.setExecCommand(execCommand);
+        if (RodakConversation.isNativeTodo(timeScheduleEntity)) {
+          if (!timeScheduleService.createRodakTodo(timeScheduleEntity)) {
+            throw new IcAiException("unable to create Rodak todo");
+          }
+          return;
+        }
         timeScheduleService.insert(timeScheduleEntity);
+        String jobChatId = RodakConversation.isRodakSchedule(appid)
+            ? RodakConversation.scheduleChatId(appid, openid, productId)
+            : chatId;
         QuartzManager.addJob(taskName, groupName, taskName, groupName, RemindJob.class, cron,
-            openid, appid, exec, chatId, productId, execCommand);
+            openid, appid, mode.value(), jobChatId, productId, execCommand);
       } else
         throw new IcAiException("task name is duplicate");
-    } else if (taskType.equals("cancel")) {
-      timeScheduleService.deleteByAppidAndOpenidAndTaskName(appid, openid, taskName);
-      QuartzManager.removeJob(taskName, groupName, taskName, groupName);
+    } else if ("cancel".equals(taskType)) {
+      timeScheduleService.cancelSchedule(appid, openid, taskName);
     }
     log.info("obj:{}", jsonObject);
     log.info("time cron{}", cron);

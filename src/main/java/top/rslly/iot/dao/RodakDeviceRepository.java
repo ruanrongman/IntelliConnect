@@ -27,9 +27,14 @@ import jakarta.persistence.LockModeType;
 import top.rslly.iot.models.RodakDeviceEntity;
 
 public interface RodakDeviceRepository extends JpaRepository<RodakDeviceEntity, Long> {
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  Optional<RodakDeviceEntity> findLockedById(Long id);
+
   Optional<RodakDeviceEntity> findByDeviceKey(String deviceKey);
 
   Optional<RodakDeviceEntity> findByDeviceUuid(String deviceUuid);
+
+  List<RodakDeviceEntity> findAllByDeviceUuidIn(List<String> deviceUuids);
 
   List<RodakDeviceEntity> findAllByProductId(int productId);
 

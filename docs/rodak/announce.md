@@ -1,10 +1,15 @@
 # 主动播报协议
 
-主动播报由服务端调度。服务端通过 MQTT 发送 `voice.announce`，设备接受后主动建立一条只播放音频的 WebSocket。MQTT 传递调度编号，曲名和音频由鉴权后的语音连接下发。[AIoT 数据协议](aiot.md) · [实时语音协议](voice.md)
+主动播报由服务端调度。服务端通过 MQTT 发送 `voice.announce`，设备接受后主动建立一条只播放音频的 WebSocket。MQTT 传递调度编号，播报音频和文字由鉴权后的语音连接下发。[AIoT 数据协议](aiot.md) · [实时语音协议](voice.md)
+
+定时任务的提醒和执行结果保存在设备消息中心，可按[设备通知协议](notification.md)同步并标记已读。
 
 ## 何时使用
 
-IntelliConnect 当前通过 **RodakOS 语音对话中的智能体音乐工具** 触发此流程。为产品启用音乐工具，在 `ai.music.path` 配置后端可读取的 MP3 目录，并完成设备绑定和 Rodak MQTT 配置。设备需在线并订阅 `devices/{deviceKey}/commands/+`。服务端选中曲目后，先用 `session.end` 和原因 `music-announce` 结束对话，再发送播报邀请，以便设备释放对话占用的音频资源。
+设备需在线并订阅 `devices/{deviceKey}/commands/+`。IntelliConnect 通过下面两种方式触发播报。
+
+- **定时任务和待办**在到点后先更新消息中心，再朗读通知正文。执行命令的任务朗读执行结果。待办推迟结束时也会播报。设备忙时，在播报窗口内等待或短时重试。设备离线时可在重新连接后查看消息中心。
+- **语音点歌**需要为产品启用音乐工具，在 `ai.music.path` 配置后端可读取的 MP3 目录。服务端选中曲目后，先用 `session.end` 和原因 `music-announce` 结束对话，再发送邀请。
 
 ```text
 设备语音点歌 → 服务端选曲 → 对话 session.end（music-announce）
@@ -64,13 +69,14 @@ IntelliConnect 当前通过 **RodakOS 语音对话中的智能体音乐工具** 
 
 ## 播放和结束
 
-领取成功时，IntelliConnect 将选中的 MP3 转为会话协商的 Opus 格式。`output.start.text` 携带曲名，随后发送同一连接上的 RAV1 音频。`output.stop` 对应相同的 `playbackEpoch`。设备播完本地缓冲后恢复本地唤醒。
+领取成功后，IntelliConnect 使用产品配置的 TTS 合成通知正文，或将选中的 MP3 转为会话协商的 Opus 格式。`output.start.text` 提供当前朗读文字或曲名。文字播报可协商 `output_caption`，字幕在对应的 RAV1 音频帧之前下发。`output.stop` 对应同一 `playbackEpoch`。设备播完本地缓冲后恢复本地唤醒。
 
 | 信号 | 含义 |
 | --- | --- |
 | `output.stop` 的 `reason: "complete"`，随后 `session.end` 的 `reason: "announce-finished"` | 服务端完成了本次音频下发。 |
-| `session.end` 的 `reason: "announce-expired"` | 编号过期、已领取或与当前绑定不匹配。服务端在 `session.ready` 后结束本次会话。 |
-| `session.end` 的 `reason: "announce-failed"` | 转码或下发未完成。已开始发送时，服务端先发 `output.stop`，原因为 `error`。 |
+| `session.end` 的 `reason: "announce-expired"` | 编号过期、已领取、与当前绑定不匹配，或待办提醒已经失效。 |
+| `session.end` 的 `reason: "announce-busy"` | 当前设备已有语音会话，服务端保留现有会话并结束本次播报连接。 |
+| `session.end` 的 `reason: "announce-failed"` | 合成、转码或下发未完成。已开始发送时，服务端先发 `output.stop`，原因为 `error`。 |
 | `session.end` 的 `reason: "announce-interrupted"` | 客户端主动发送 `playback.abort` 且匹配当前播放。RodakOS 本地打断也可以直接结束连接。 |
 
 播放连接中断时，设备结束本次播报并释放音频资源。服务端对播报会话约 20 秒无活动的情况以 `1011` 关闭。排查时依次查看设备是否收到命令、ACK 是否为 `ok`、`session.open` 是否带原始 `announceSeq`、服务端是否发出 RAV1 以及设备扬声器是否实际播出。ACK、领取成功和服务端完成下发是三个不同的阶段。

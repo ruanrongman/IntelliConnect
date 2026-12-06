@@ -61,6 +61,7 @@ public class RodakMqttBridge {
   private static final Logger LOG = LoggerFactory.getLogger(RodakMqttBridge.class);
   private final RodakPairingService pairing;
   private final RodakDataService data;
+  private final RodakInboxService inbox;
   private final ObjectMapper json;
   private final MqttAsyncClient mqtt;
   private final MqttConnectOptions options = new MqttConnectOptions();
@@ -72,8 +73,9 @@ public class RodakMqttBridge {
   private final String managementAuth;
   private boolean subscribed;
 
-  public RodakMqttBridge(RodakPairingService pairing, RodakDataService data, ObjectMapper json,
-      EmqProperty emq,
+  public RodakMqttBridge(RodakPairingService pairing, RodakDataService data,
+      RodakInboxService inbox,
+      ObjectMapper json, EmqProperty emq,
       @Value("${rodak.aiot.enabled:false}") boolean dataEnabled,
       @Value("${rodak.mqtt.service-password:}") String password,
       @Value("${rodak.mqtt.bridge-uri:${mqtt.Host:tcp://127.0.0.1:1883}}") String uri)
@@ -86,6 +88,7 @@ public class RodakMqttBridge {
     }
     this.pairing = pairing;
     this.data = data;
+    this.inbox = inbox;
     this.json = json;
     URI clients = URI.create(emq.getUrl());
     this.managementClients = clients.resolve(clients.getRawPath().replaceFirst("/+$", "") + "/");
@@ -223,6 +226,10 @@ public class RodakMqttBridge {
           if (current.session.equals(session)) {
             current.desired |= ("devices/" + key + "/shadow/desired").equals(topic);
             current.commands |= ("devices/" + key + "/commands/+").equals(topic);
+            if (("devices/" + key + "/" + RodakDescriptor.INBOX_CHANGED).equals(topic)) {
+              current.sentInbox = null;
+              current.inbox = true;
+            }
           }
         }
         case "session.unsubscribed" -> {
@@ -234,6 +241,9 @@ public class RodakMqttBridge {
             }
             if (("devices/" + key + "/commands/+").equals(topic)) {
               current.commands = false;
+            }
+            if (("devices/" + key + "/" + RodakDescriptor.INBOX_CHANGED).equals(topic)) {
+              current.inbox = false;
             }
           }
         }
@@ -264,7 +274,8 @@ public class RodakMqttBridge {
       case "telemetry" -> {
         data.telemetry(identity, body);
         Connection current = connection(identity, session, event);
-        if (current.session.equals(session) && !current.desired && !current.commands) {
+        if (current.session.equals(session) && !current.desired && !current.commands
+            && !current.inbox) {
           current.recoverSubscriptions = true;
         }
       }
@@ -355,8 +366,27 @@ public class RodakMqttBridge {
         }
         connection.sent.retainAll(stillPending);
       }
+      if (connection.inbox) {
+        exchangeInbox(connection, prefix);
+      }
     } catch (Rejection ex) {
       online.remove(key, connection);
+    }
+  }
+
+  private void exchangeInbox(Connection connection, String prefix) {
+    try {
+      var signal = inbox.signal(connection.identity);
+      String key = connection.identity.deviceKey();
+      if (!signal.equals(connection.sentInbox) && connection.inbox
+          && online.get(key) == connection && !revocations.containsKey(key)) {
+        mqtt.publish(prefix + RodakDescriptor.INBOX_CHANGED, json.writeValueAsBytes(signal), 0,
+            false).waitForCompletion(2000);
+        connection.sentInbox = signal;
+      }
+    } catch (MqttException | org.springframework.dao.DataAccessException
+        | com.fasterxml.jackson.core.JsonProcessingException ex) {
+      LOG.warn("Rodak inbox signal failed, type={}", ex.getClass().getSimpleName());
     }
   }
 
@@ -421,6 +451,7 @@ public class RodakMqttBridge {
           String topic = text(subscription, "topic");
           connection.desired |= topic.equals(prefix + "shadow/desired");
           connection.commands |= topic.equals(prefix + "commands/+");
+          connection.inbox |= topic.equals(prefix + RodakDescriptor.INBOX_CHANGED);
         }
       }
     } catch (InterruptedException ex) {
@@ -464,6 +495,8 @@ public class RodakMqttBridge {
     final AtomicReference<Announcement> announcement = new AtomicReference<>();
     volatile boolean desired;
     volatile boolean commands;
+    volatile boolean inbox;
+    volatile RodakInboxService.Signal sentInbox;
     volatile boolean recoverSubscriptions;
     volatile JsonNode sentDesired;
 

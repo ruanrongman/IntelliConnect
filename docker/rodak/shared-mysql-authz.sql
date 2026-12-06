@@ -29,6 +29,7 @@ WITH identity AS (
   UNION ALL SELECT 'subscribe', 'commands/+', 'eq '
   UNION ALL SELECT 'subscribe', 'ota/notify', 'eq '
   UNION ALL SELECT 'subscribe', 'pc_status', 'eq '
+  UNION ALL SELECT 'subscribe', 'inbox/changed', 'eq '
 ), rules AS (
   SELECT 0 AS priority, 0 AS rule_id, 'allow' AS permission, r.action,
          CONVERT(CONCAT(r.exact, 'devices/', d.device_key, '/', r.suffix)
@@ -45,6 +46,9 @@ WITH identity AS (
     UNION ALL SELECT 'devices/+/commands/+'
   ) bridge_rules
   WHERE kind = 'bridge' AND bridge = 'true'
+  UNION ALL
+  SELECT 0, 0, 'allow', 'publish', 'devices/+/inbox/changed', '0', '0'
+  FROM principal WHERE kind = 'bridge' AND bridge = 'true'
   UNION ALL
   SELECT 1, 0, 'deny', 'all', '#', '0,1,2', 'all' FROM principal WHERE kind <> 'legacy'
   UNION ALL

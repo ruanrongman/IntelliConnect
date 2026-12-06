@@ -1,4 +1,6 @@
-## 什么是mcp协议
+# 连接 MCP 服务器
+
+## 什么是 MCP 协议
 MCP 是由 Anthropic 于 2024 年 11 月推出并开源的一种开放标准协议，旨在实现大型语言模型（LLM）与外部数据源、工具和服务之间的无缝通信。
 它将模型与各种资源、API、插件的集成抽象为统一的接口，就像 HTTP 之于网页、USB-C 之于外设，为 AI 应用提供了“即插即用”的上下文管理框架。
 详情请参考：https://www.anthropic.com/news/model-context-protocol
@@ -9,59 +11,41 @@ MCP 是由 Anthropic 于 2024 年 11 月推出并开源的一种开放标准协�
 >平台支持添加SSE MCP服务器，可以使用以下指令进行添加（以高德地图为例）token获取方法参见快速开始章节：
 
 ```bash
-curl -X POST "http://localhost:8080/api/v2/mcpServer" 
--H "accept: */*" 
--H "Authorization: {token}" 
--H "Content-Type: application/json" 
--d "{\"description\":\"mcp-gaode-maps\",\"productId\":{your productId},\"sseEndpoint\":\"https://mcp.amap.com\",\"url\":\"/sse?key={your key}\"}"
+curl -X POST "http://localhost:8080/api/v2/mcpServer" \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"description":"mcp-gaode-maps","productId":7,"sseEndpoint":"https://mcp.amap.com","url":"/sse?key=<amap-key>"}'
 ```
-使用时候要替换{your productId}和{your key}
+使用时替换产品 ID `7`、`<token>` 和 `<amap-key>`。
 具体key配置请参见高德地图文档：https://lbs.amap.com/api/mcp-server/summary
 
-* 2：使用Websocket端点方式添加MCP服务器（小智mcp接入点）
->平台支持添加Websocket MCP服务器，可以使用以下指令获取MCP端点地址：
+## WebSocket MCP 接入点
+
+在智控台的产品列表点击 **获取MCP端点**，选择端点并复制 URL，填入设备或 MCPHub 的接入点配置。连接后可在同一窗口查看工具列表。URL 自带连接令牌，请妥善保管。
+
+也可以使用产品管理账号的 JWT 查询端点和工具列表。将示例中的 `7` 替换为实际产品 ID。
 
 ```bash
-curl -X GET "http://localhost:8080/api/v2/mcpEndpoint?productId={your productId}" 
--H "accept: */*"
--H "Authorization: {token}"
--H "Content-Type: application/json" 
+curl "http://localhost:8080/api/v2/mcpEndpoint?productId=7&endpointIndex=1" \
+  -H "Authorization: Bearer <token>"
+
+curl "http://localhost:8080/api/v2/mcpEndpoint/tools?productId=7&endpointIndex=1" \
+  -H "Authorization: Bearer <token>"
 ```
-使用时候要替换{your productId}，Websocket端点使用方式请看小智百科全书中关于MCP端点的详细介绍。https://ccnphfhqs21z.feishu.cn/wiki/F5krwD16viZoF0kKkvDcrZNYnhb
->连接成功后，可以使用下列指令获取MCP端点获取到的工具列表：
-```bash
-curl -X GET "http://localhost:8080/api/v2/mcpEndpoint/tools?productId={your productId}"
--H "accept: */*"
--H "Authorization: {token}"
--H "Content-Type: application/json"
- ```
 
 ### 多端点支持
->平台支持配置多个WebSocket MCP端点，适用于需要同时连接多个设备的场景。
 
-**配置项**（在 `application.yaml` 中设置）：
-- `ai.mcp.endpoint-count` - MCP WebSocket端点数量（1-20，默认5）
-- `ai.mcp.tools-limit` - 每个端点最大允许的工具数量（默认50）
+同一产品可为不同设备分配独立端点。端点编号为 `1` 至 `endpointCount`，两个查询接口省略 `endpointIndex` 时均使用端点 `1`。
 
-**指定端点索引**：获取特定端点时可通过 `endpointIndex` 参数指定：
+`application.yaml` 中的 `ai.mcp.endpoint-count` 默认是 `5`，允许 `1` 至 `20`。`ai.mcp.tools-limit` 默认是每端点 `50` 个工具。后台配置 `ai_mcp_endpoint_count` 和 `mcp_tools_limit` 优先于对应的 YAML 配置。
 
-```bash
-curl -X GET "http://localhost:8080/api/v2/mcpEndpoint?productId={your productId}&endpointIndex=0" 
--H "accept: */*"
--H "Authorization: {token}"
--H "Content-Type: application/json"
-```
+### 强力兼容模式
 
-```bash
-curl -X GET "http://localhost:8080/api/v2/mcpEndpoint/tools?productId={your productId}&endpointIndex=0"
--H "accept: */*"
--H "Authorization: {token}"
--H "Content-Type: application/json"
-```
+默认情况下，IntelliConnect 先发送 `server/discover`，协商 `2026-07-28`。如果旧版接入程序忽略发现请求，平台会在超时后尝试旧版 `initialize`。部分接入程序会收到发现请求后立即断开。此时可对选中的端点打开 **强力兼容模式**，然后让接入程序重新连接。
 
-不指定 `endpointIndex` 时默认使用端点 0。
+开启后，该端点在下次连接时直接按 `2025-03-26` 发起 `initialize`。关闭后恢复默认的发现与回退流程。设置按产品和端点保存。查询返回的 `legacyHandshakeEnabled` 表示开关状态。接口参数见 [MCP 服务 API](../api.md#mcp-服务)。
 
-* 3：使用小智上下文MCP
+## 小智上下文 MCP
 
 若您正在使用本平台的小智接入服务，可直接在小智上下文中注册MCP服务器，本平台将自动发现这些服务器，无需额外配置。
 
@@ -231,4 +215,4 @@ void InitializeTools() {
 ## 备注
 - 工具名称、参数及返回值请以设备端 `AddTool` 注册为准。
 - 推荐所有新项目统一采用 MCP 协议进行物联网控制。
-- 详细协议与进阶用法请查阅 [`mcp-protocol.md`](https://github.com/78/xiaozhi-esp32/blob/main/docs/mcp-protocol.md)。 
+- 详细协议与进阶用法请查阅 [`mcp-protocol.md`](https://github.com/78/xiaozhi-esp32/blob/main/docs/mcp-protocol.md)。

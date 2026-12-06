@@ -1553,6 +1553,7 @@ GET /mcpEndpoint
 
 **查询参数:**
 - `productId`: 产品ID
+- `endpointIndex`：端点编号，范围为 `1` 至有效端点数量，默认 `1`。
 
 **请求头:**
 ```
@@ -1565,9 +1566,28 @@ Authorization: Bearer {token}
   "success": true,
   "errorCode": 200,
   "errorMsg": "成功",
-  "data": {}
+  "data": {
+    "url": "wss://iot.example.com/mcp?token=<endpoint-token>",
+    "endpointIndex": 1,
+    "endpointCount": 5,
+    "legacyHandshakeEnabled": false
+  }
 }
 ```
+
+### 设置 MCP 接入点兼容模式
+
+```http
+PUT /mcpEndpoint/compatibility
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+```json
+{"productId":7,"endpointIndex":1,"legacyHandshakeEnabled":true}
+```
+
+三个字段均为必填，需要该产品的控制权限。保存成功后返回 `success: true`。设置从该端点的下次 WebSocket 连接起生效。`false` 使用发现与自动回退，`true` 直接发起 `2025-03-26` 握手。
 
 ### 获取MCP接入点工具
 
@@ -1577,6 +1597,7 @@ GET /mcpEndpoint/tools
 
 **查询参数:**
 - `productId`: 产品ID
+- `endpointIndex`：端点编号，范围为 `1` 至有效端点数量，默认 `1`。
 
 **请求头:**
 ```
@@ -1592,6 +1613,33 @@ Authorization: Bearer {token}
   "data": []
 }
 ```
+
+## 定时任务管理
+
+在 `/api/v2` 下使用以下接口，并在请求头传入用户 JWT `Authorization: Bearer <token>`。创建任务需要产品控制权限，更新和删除需要对应任务权限。
+
+| 方法和路径 | 用途 |
+| --- | --- |
+| `GET /timeSchedule` | 查询当前账号可见的任务，返回 `taskMode`、`nextEvalTime` 和适用的 `rodakDeviceId`、`rodakDeviceKey`。 |
+| `POST /timeSchedule` | 创建任务。必填 `productId`、`taskName`、`cron`，并指定 `taskMode` 或兼容字段 `exec`。 |
+| `PUT /timeSchedule` | 更新任务。必填 `id`、`cron`，并指定 `taskMode` 或兼容字段 `exec`。接收设备沿用原任务。 |
+| `DELETE /timeSchedule?id=42` | 删除任务。若任务关联 Rodak 待办，同时从设备消息中心撤下。 |
+
+`cron` 使用 Quartz 表达式。`taskMode` 取 `remind`（仅提醒）、`execute`（执行命令）、`todo`（待办）。`execute` 需要非空 `execCommand`。省略 `taskMode` 时兼容 `exec: true`（执行命令）和 `exec: false`（仅提醒）。旧客户端以 `exec: false` 更新已有待办时会保留待办类型。
+
+以下请求为产品 `7` 下指定的已绑定 Rodak 设备创建每天 18:30 的待办。`rodakDeviceId` 是设备 UUID，只能在创建 `todo` 时传入。通过管理接口创建且省略此字段时，按产品已有的微信绑定投递。
+
+```json
+{
+  "productId": 7,
+  "taskName": "阳台浇水",
+  "cron": "0 30 18 * * ?",
+  "taskMode": "todo",
+  "rodakDeviceId": "9f8d4aa9-906f-495a-a97a-2d29898a28e1"
+}
+```
+
+设备侧的同步、完成和推迟操作见 [Rodak 设备通知协议](rodak/notification.md)。
 
 ## 系统信息
 

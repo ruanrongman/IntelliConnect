@@ -33,17 +33,31 @@ import org.springframework.web.bind.annotation.*;
 import top.rslly.iot.controllers.RodakDeviceController.Envelope;
 import top.rslly.iot.services.rodak.RodakDataService;
 import top.rslly.iot.services.rodak.RodakDataServiceImpl;
+import top.rslly.iot.services.rodak.RodakInboxService;
 import top.rslly.iot.services.rodak.RodakPairingService.Identity;
 import top.rslly.iot.services.rodak.RodakPairingService.Rejection;
 
 @RestController
 public class RodakDataController {
   private final RodakDataService data;
+  private final RodakInboxService inbox;
   private final ObjectMapper json;
 
-  public RodakDataController(RodakDataService data, ObjectMapper json) {
+  public RodakDataController(RodakDataService data, RodakInboxService inbox, ObjectMapper json) {
     this.data = data;
+    this.inbox = inbox;
     this.json = json;
+  }
+
+  @GetMapping(DEVICES + "/inbox")
+  public Envelope inbox(@RequestAttribute(IDENTITY) Identity identity) {
+    return ok(inbox.snapshot(identity));
+  }
+
+  @PostMapping(DEVICES + "/inbox/actions")
+  public Envelope inboxAction(@RequestAttribute(IDENTITY) Identity identity,
+      HttpServletRequest request) throws IOException {
+    return ok(inbox.act(identity, body(request)));
   }
 
   @PostMapping(DEVICES + "/heartbeat")

@@ -57,8 +57,8 @@ public class ScheduleToolPrompt {
                  "time" : "execution time,Here is the response formatted:yyyy-MM-dd HH:mm:ss",
                  "cron": "Linux Crontab expression",
                  "taskType":"set or cancel; otherwise, output 'query'.",
-                 "exec":"If further processing is required, output true; otherwise, output false.",
-                 "exec_command":"Specific follow-up actions to perform."
+                 "taskMode":"Use remind for a notification, execute for a command the assistant should run, or todo when the user asks to track something they will do themselves.",
+                 "exec_command":"Required only for execute. Leave empty for remind and todo."
                }
                ]
                }
@@ -86,7 +86,7 @@ public class ScheduleToolPrompt {
                  "time": "2024-06-06 10:40:10",
                  "cron": null,
                  "taskType":"set",
-                 "exec":"true",
+                 "taskMode":"execute",
                  "exec_command":"Turn on the light"
                  }
              ]
@@ -119,7 +119,7 @@ public class ScheduleToolPrompt {
                  "time": null,
                  "cron": "0 0 12 * * ?",
                  "taskType":"set",
-                 "exec":"false",
+                 "taskMode":"remind",
                  "exec_command":""
                  }
               ]

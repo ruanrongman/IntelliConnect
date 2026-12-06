@@ -106,14 +106,15 @@ public class RodakDeviceSecurity {
                 if (path.equals("/realtime-voice")) {
                     yield "voice";
                 }
-                if (path.equals("/shadow/desired") || path.equals("/commands/pull")) {
+                if (path.equals("/shadow/desired") || path.equals("/commands/pull") || path.equals("/inbox")) {
                     yield "device";
                 }
                 yield path.equals("/bootstrap") || path.matches("/binding/requests/[0-9a-f]{32}/status")
                         ? "public" : null;
             }
             case "POST" -> switch (path) {
-                case "/binding/unbind", "/heartbeat", "/telemetry", "/shadow/report" -> "device";
+                case "/binding/unbind", "/heartbeat", "/telemetry", "/shadow/report",
+                    "/inbox/actions" -> "device";
                 case "/binding/request", "/auth/token", "/register", "/activate" -> "public";
                 default -> path.matches("/commands/[0-9a-f]{32}/ack") ? "device" : null;
             };

@@ -140,7 +140,7 @@ mysql,redis,emqx和influxdb环境，安装详情请看官方文档。
 欢迎加入群聊一起交流讨论有关Aiot相关的话题，有机会获取项目的免费部署咨询，链接过期了可以issue或email提醒一下作者。
 
 <div style="width: 250px;margin: 0 auto;">
-    <img src="./docs/images/4b0af2f8db028e3caa150d8560386bd9.jpg" width="250px"/>
+    <img src="./docs/images/64beaca87230cf6485113355ab398daa.jpg" width="250px"/>
 </div>
 
 ## 致谢

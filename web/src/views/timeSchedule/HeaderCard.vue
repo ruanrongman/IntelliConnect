@@ -1,7 +1,7 @@
 <template>
   <div class="header-cards">
     <a-row :gutter="[16, 16]">
-      <a-col :span="8">
+      <a-col :xs="12" :md="6">
         <a-card class="metric-card" :bordered="false">
           <template #title>
             <div class="card-title">
@@ -17,7 +17,7 @@
         </a-card>
       </a-col>
 
-      <a-col :span="8">
+      <a-col :xs="12" :md="6">
         <a-card class="metric-card" :bordered="false">
           <template #title>
             <div class="card-title">
@@ -33,7 +33,7 @@
         </a-card>
       </a-col>
 
-      <a-col :span="8">
+      <a-col :xs="12" :md="6">
         <a-card class="metric-card" :bordered="false">
           <template #title>
             <div class="card-title">
@@ -48,12 +48,32 @@
           </a-statistic>
         </a-card>
       </a-col>
+      <a-col :xs="12" :md="6">
+        <a-card class="metric-card" :bordered="false">
+          <template #title>
+            <div class="card-title">
+              <CheckSquareOutlined />
+              <span>待办</span>
+            </div>
+          </template>
+          <a-statistic :value="scheduleData.todo" :value-style="{ color: '#722ed1' }">
+            <template #suffix>
+              <span class="suffix-text">个</span>
+            </template>
+          </a-statistic>
+        </a-card>
+      </a-col>
     </a-row>
   </div>
 </template>
 
 <script setup>
-import { BellOutlined, CalendarOutlined, ThunderboltOutlined } from '@ant-design/icons-vue'
+import {
+  BellOutlined,
+  CalendarOutlined,
+  CheckSquareOutlined,
+  ThunderboltOutlined,
+} from '@ant-design/icons-vue'
 
 defineProps({
   scheduleData: {

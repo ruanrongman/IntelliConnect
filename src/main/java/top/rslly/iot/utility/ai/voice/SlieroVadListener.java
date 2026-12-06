@@ -121,12 +121,16 @@ public class SlieroVadListener {
   }
 
   public Map<String, Double> listen(byte[] data) {
+    return listen(data, 0);
+  }
+
+  public Map<String, Double> listen(byte[] data, int minSpeechDurationMs) {
     lifecycleLock.readLock().lock();
     try {
       if (stop.get() || vadDetector == null) {
         return null;
       }
-      return vadDetector.apply(data, true);
+      return vadDetector.apply(data, true, minSpeechDurationMs);
     } catch (IllegalArgumentException ignored) {
     } catch (Exception e) {
       log.error("Error applying VAD detector: ", e);

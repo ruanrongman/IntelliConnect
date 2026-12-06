@@ -34,6 +34,7 @@ import top.rslly.iot.models.*;
 import top.rslly.iot.param.request.Product;
 import top.rslly.iot.param.request.QuickProduct;
 import top.rslly.iot.services.agent.LlmTurnUsageService;
+import top.rslly.iot.services.rodak.RodakInboxService;
 import top.rslly.iot.utility.JwtTokenUtil;
 import top.rslly.iot.utility.QuartzManager;
 import top.rslly.iot.utility.ai.voice.VoiceTimbre;
@@ -116,6 +117,8 @@ public class ProductServiceImpl implements ProductService {
   private RodakShadowRepository rodakShadowRepository;
   @Resource
   private RodakCommandRepository rodakCommandRepository;
+  @Resource
+  private RodakInboxService rodakInboxService;
   @Value("${product-limit}")
   private int productLimit;
 
@@ -419,6 +422,7 @@ public class ProductServiceImpl implements ProductService {
         if (!rodakDeviceIds.isEmpty()) {
           rodakCommandRepository.deleteAllByDeviceIds(rodakDeviceIds);
           rodakShadowRepository.deleteAllByIdInBatch(rodakDeviceIds);
+          rodakInboxService.deleteForDevices(rodakDeviceIds);
           rodakDeviceRepository.deleteAllByIdInBatch(rodakDeviceIds);
         }
         var rodakRequestIds = rodakPairingRequestRepository.findAllByProductId(id).stream()

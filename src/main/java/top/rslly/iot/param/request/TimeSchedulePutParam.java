@@ -31,8 +31,8 @@ public class TimeSchedulePutParam {
   @NotBlank(message = "cron 不能为空")
   @Size(min = 1, max = 255, message = "cron 长度必须在 1 到 255 之间")
   private String cron;
-  @NotNull
   private Boolean exec;
+  private String taskMode;
   @Size(max = 255, message = "execCommand 长度不能超过 255")
   private String execCommand;
 }

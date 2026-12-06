@@ -21,10 +21,11 @@
   - [设备绑定与鉴权](/rodak/binding.md)
   - [AIoT 数据协议](/rodak/aiot.md)
   - [实时语音协议](/rodak/voice.md)
+  - [设备通知协议](/rodak/notification.md)
   - [主动播报协议](/rodak/announce.md)
 - Ota
   - [:bookmark_tabs: OTA升级](/ota/common.md#OTA升级)
-- Mcp protocol
-  - [:bookmark_tabs: 连接mcp服务器](/mcp/connect_mcpServer.md#连接mcp服务器)
+- MCP 协议
+  - [:bookmark_tabs: 连接 MCP 服务器](/mcp/connect_mcpServer.md)
 
 

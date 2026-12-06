@@ -48,6 +48,9 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import top.rslly.iot.dao.ProductAsrRepository;
 import top.rslly.iot.services.rodak.RodakMqttBridge;
+import top.rslly.iot.services.rodak.RodakInboxService;
+import top.rslly.iot.services.rodak.RodakInboxService.NoticeReady;
+import org.springframework.transaction.event.TransactionalEventListener;
 import top.rslly.iot.services.rodak.RodakPairingService;
 import top.rslly.iot.services.rodak.RodakPairingService.Identity;
 import top.rslly.iot.services.rodak.RodakPairingService.Revoked;
@@ -70,16 +73,17 @@ public class RodakVoiceRuntime {
   private final Router router;
   private final TtsServiceFactory tts;
   private final ObjectProvider<RodakMqttBridge> mqtt;
+  private final ObjectProvider<RodakInboxService> inbox;
   private final boolean skipToolPrefix;
   private final Map<String, Connection> connections = new ConcurrentHashMap<>();
-  private final Map<String, MusicTurn> musicTurns = new ConcurrentHashMap<>();
-  private final Map<String, MusicAnnouncement> musicAnnouncements = new ConcurrentHashMap<>();
+  private final Map<String, VoiceTurn> activeTurns = new ConcurrentHashMap<>();
+  private final Map<String, Announcement> announcements = new ConcurrentHashMap<>();
   private final AtomicLong announceSequence =
       new AtomicLong(ThreadLocalRandom.current().nextLong(0xffffffffL));
   private final ScheduledExecutorService announceCommands =
       Executors.newSingleThreadScheduledExecutor(
           Thread.ofPlatform().daemon().name("rodak-announce").factory());
-  private final ExecutorService musicWorkers = Executors.newVirtualThreadPerTaskExecutor();
+  private final ExecutorService playbackWorkers = Executors.newVirtualThreadPerTaskExecutor();
   private final ScheduledThreadPoolExecutor voiceTimers = new ScheduledThreadPoolExecutor(2,
       Thread.ofPlatform().daemon().name("rodak-voice-timer-", 1).factory());
   private final ThreadPoolExecutor workers = new ThreadPoolExecutor(4, 4, 0, TimeUnit.SECONDS,
@@ -87,7 +91,7 @@ public class RodakVoiceRuntime {
 
   public RodakVoiceRuntime(RodakPairingService devices, ProductAsrRepository productAsr,
       AsrServiceFactory asr, Router router, TtsServiceFactory tts,
-      ObjectProvider<RodakMqttBridge> mqtt,
+      ObjectProvider<RodakMqttBridge> mqtt, ObjectProvider<RodakInboxService> inbox,
       @Value("${ai.tts.skip-tool-prefix:true}") boolean skipToolPrefix) {
     this.devices = devices;
     this.productAsr = productAsr;
@@ -95,6 +99,7 @@ public class RodakVoiceRuntime {
     this.router = router;
     this.tts = tts;
     this.mqtt = mqtt;
+    this.inbox = inbox;
     this.skipToolPrefix = skipToolPrefix;
     voiceTimers.setRemoveOnCancelPolicy(true);
   }
@@ -107,22 +112,26 @@ public class RodakVoiceRuntime {
     return devices.isCurrent(identity);
   }
 
-  void connect(Identity identity, RodakRealtimeVoiceWebSocket socket) {
+  boolean connect(Identity identity, RodakRealtimeVoiceWebSocket socket, boolean playbackOnly) {
+    if (!isCurrent(identity)) {
+      throw new SecurityException("device authorization ended");
+    }
     Connection prior;
     synchronized (connections) {
-      if (connections.size() >= 32 && !connections.containsKey(identity.deviceKey())) {
+      prior = connections.get(identity.deviceKey());
+      if (playbackOnly && prior != null) {
+        return false;
+      }
+      if (connections.size() >= 32 && prior == null) {
         throw new IllegalStateException("Rodak voice connection limit reached");
       }
-      prior = connections.put(identity.deviceKey(), new Connection(identity, socket));
+      connections.put(identity.deviceKey(), new Connection(identity, socket));
     }
     if (prior != null) {
-      prior.socket().close(4001, "connection replaced");
+      playbackWorkers.execute(() -> prior.socket().close(4001, "connection replaced"));
     }
-    if (!isCurrent(identity)) {
-      socket.close(1008, "device authorization ended");
-    } else {
-      devices.seen(identity);
-    }
+    devices.seen(identity);
+    return true;
   }
 
   boolean registered(Identity identity, RodakRealtimeVoiceWebSocket socket) {
@@ -141,7 +150,7 @@ public class RodakVoiceRuntime {
 
   @EventListener
   public void revoke(Revoked event) {
-    musicAnnouncements.computeIfPresent(event.key(),
+    announcements.computeIfPresent(event.key(),
         (key, announcement) -> announcement.identity().version() == event.version() ? null
             : announcement);
     Connection connection = connections.get(event.key());
@@ -153,7 +162,7 @@ public class RodakVoiceRuntime {
   @Scheduled(fixedDelay = 5000)
   public void checkConnections() {
     Instant now = Instant.now();
-    musicAnnouncements.values().removeIf(announcement -> !now.isBefore(announcement.expiresAt()));
+    announcements.values().removeIf(announcement -> !now.isBefore(announcement.expiresAt()));
     connections.values()
         .forEach(connection -> connection.socket().checkConnection(connection.identity()));
   }
@@ -163,9 +172,9 @@ public class RodakVoiceRuntime {
     connections.values().forEach(connection -> connection.socket().close(1001, "server stopping"));
     workers.shutdownNow();
     announceCommands.shutdownNow();
-    musicWorkers.shutdownNow();
+    playbackWorkers.shutdownNow();
     voiceTimers.shutdownNow();
-    musicAnnouncements.clear();
+    announcements.clear();
   }
 
   String asrProvider(int productId) {
@@ -209,26 +218,31 @@ public class RodakVoiceRuntime {
 
   VoiceReply reply(String text, String streamId, String conversationId, Identity identity,
       Consumer<TurnStage> progress, Consumer<String> speechText) {
-    var turn = new MusicTurn(identity);
-    musicTurns.put(streamId, turn);
+    var turn = new VoiceTurn(identity);
+    activeTurns.put(streamId, turn);
     try {
       String answer = router.responseWithSpeech(text, text, streamId, conversationId,
           identity.productId(), progress, speechText);
       return new VoiceReply(answer, turn.track);
     } finally {
-      musicTurns.remove(streamId, turn);
+      activeTurns.remove(streamId, turn);
     }
   }
 
   public boolean hasMusicTurn(String streamId) {
-    return musicTurns.containsKey(streamId);
+    return activeTurns.containsKey(streamId);
+  }
+
+  public Identity deviceForTurn(String streamId) {
+    var turn = activeTurns.get(streamId);
+    return turn == null ? null : turn.identity;
   }
 
   public String prepareMusic(String streamId, Track track) {
-    MusicTurn turn = musicTurns.get(streamId);
+    VoiceTurn turn = activeTurns.get(streamId);
     RodakMqttBridge bridge = mqtt.getIfAvailable();
     if (turn == null || bridge == null || !bridge.canAnnounce(turn.identity)
-        || musicAnnouncements.containsKey(turn.identity.deviceKey())) {
+        || announcements.containsKey(turn.identity.deviceKey())) {
       return "设备暂时无法接收音乐播报。";
     }
     turn.track = track;
@@ -236,48 +250,83 @@ public class RodakVoiceRuntime {
   }
 
   boolean announceMusic(Identity identity, Track track) {
-    var announcement = new MusicAnnouncement(identity, track, nextAnnounceSequence(),
+    var announcement = new Announcement(identity, new MusicPlayback(track), nextAnnounceSequence(),
         Instant.now().plusSeconds(ANNOUNCE_TIMEOUT_SECONDS), 0);
-    if (musicAnnouncements.putIfAbsent(identity.deviceKey(), announcement) != null) {
+    if (announcements.putIfAbsent(identity.deviceKey(), announcement) != null) {
       return false;
     }
     // Firmware releases audio focus asynchronously after the conversation ends.
-    announceCommands.schedule(() -> dispatchMusic(announcement), 750, TimeUnit.MILLISECONDS);
+    announceCommands.schedule(() -> dispatchAnnouncement(announcement), 750, TimeUnit.MILLISECONDS);
     return true;
   }
 
-  private void dispatchMusic(MusicAnnouncement announcement) {
+  @TransactionalEventListener
+  public void noticeReady(NoticeReady notice) {
+    var expires = Instant.now().plusSeconds(ANNOUNCE_TIMEOUT_SECONDS);
+    var identity = new Identity(notice.deviceId(), notice.deviceKey(), notice.productId(),
+        notice.bindingVersion(), expires);
+    announceCommands.execute(() -> offerNotice(identity, notice, expires));
+  }
+
+  private void offerNotice(Identity identity, NoticeReady notice, Instant expires) {
+    var bridge = mqtt.getIfAvailable();
+    if (!Instant.now().isBefore(expires) || bridge == null || !bridge.canAnnounce(identity)) {
+      return;
+    }
+    String key = identity.deviceKey();
+    var announcement =
+        new Announcement(identity, new NoticePlayback(notice), nextAnnounceSequence(),
+            expires, 0);
+    if (connections.containsKey(key) || announcements.putIfAbsent(key, announcement) != null) {
+      announceCommands.schedule(() -> offerNotice(identity, notice, expires), 1, TimeUnit.SECONDS);
+      return;
+    }
+    dispatchAnnouncement(announcement);
+  }
+
+  private void dispatchAnnouncement(Announcement announcement) {
     Identity identity = announcement.identity();
     String key = identity.deviceKey();
-    if (musicAnnouncements.get(key) != announcement) {
+    if (announcements.get(key) != announcement) {
       return;
     }
     try {
-      RodakMqttBridge bridge = mqtt.getIfAvailable();
-      if (bridge != null && bridge.announce(identity, announcement.sequence(),
-          announcement.expiresAt(), error -> rejectedMusic(announcement, error))) {
-        LOG.info("Rodak music announcement sent device={} seq={}", key, announcement.sequence());
-        return;
+      if (Instant.now().isBefore(announcement.expiresAt()) && isPlayable(announcement.payload())) {
+        if (announcement.payload() instanceof NoticePlayback && connections.containsKey(key)) {
+          rejectedAnnouncement(announcement, "busy");
+          return;
+        }
+        RodakMqttBridge bridge = mqtt.getIfAvailable();
+        if (bridge != null && bridge.announce(identity, announcement.sequence(),
+            announcement.expiresAt(), error -> rejectedAnnouncement(announcement, error))) {
+          LOG.info("Rodak announcement sent device={} seq={}", key, announcement.sequence());
+          return;
+        }
       }
     } catch (RuntimeException error) {
-      LOG.warn("Rodak music announcement dispatch failed device={}", key, error);
+      LOG.warn("Rodak announcement dispatch failed device={}", key, error);
     }
-    musicAnnouncements.remove(key, announcement);
+    announcements.remove(key, announcement);
   }
 
-  private void rejectedMusic(MusicAnnouncement announcement, String error) {
+  private boolean isPlayable(Playback payload) {
+    return !(payload instanceof NoticePlayback notice)
+        || inbox.getObject().isAnnouncementCurrent(notice.notice());
+  }
+
+  private void rejectedAnnouncement(Announcement announcement, String error) {
     String key = announcement.identity().deviceKey();
     if ("busy".equals(error) && announcement.retries() < MAX_BUSY_RETRIES
         && Instant.now().plusSeconds(1).isBefore(announcement.expiresAt())) {
-      var retry = new MusicAnnouncement(announcement.identity(), announcement.track(),
+      var retry = new Announcement(announcement.identity(), announcement.payload(),
           nextAnnounceSequence(), announcement.expiresAt(), announcement.retries() + 1);
-      if (musicAnnouncements.replace(key, announcement, retry)) {
-        announceCommands.schedule(() -> dispatchMusic(retry), 1, TimeUnit.SECONDS);
+      if (announcements.replace(key, announcement, retry)) {
+        announceCommands.schedule(() -> dispatchAnnouncement(retry), 1, TimeUnit.SECONDS);
         return;
       }
     }
-    if (musicAnnouncements.remove(key, announcement)) {
-      LOG.info("Rodak music announcement rejected device={} seq={} reason={}", key,
+    if (announcements.remove(key, announcement)) {
+      LOG.info("Rodak announcement rejected device={} seq={} reason={}", key,
           announcement.sequence(), error);
     }
   }
@@ -286,21 +335,36 @@ public class RodakVoiceRuntime {
     return announceSequence.updateAndGet(sequence -> sequence == 0xffffffffL ? 1 : sequence + 1);
   }
 
-  Track claimMusic(Identity identity, long sequence) {
-    MusicAnnouncement announcement = musicAnnouncements.get(identity.deviceKey());
+  private Announcement findAnnouncement(Identity identity, long sequence) {
+    var announcement = announcements.get(identity.deviceKey());
     if (announcement == null || announcement.sequence() != sequence
         || !announcement.identity().id().equals(identity.id())
         || announcement.identity().productId() != identity.productId()
         || announcement.identity().version() != identity.version()
-        || !Instant.now().isBefore(announcement.expiresAt()) || !isCurrent(identity)) {
+        || !Instant.now().isBefore(announcement.expiresAt())) {
       return null;
     }
-    return musicAnnouncements.remove(identity.deviceKey(), announcement) ? announcement.track()
-        : null;
+    return announcement;
   }
 
-  Future<?> submitMusic(Runnable playback) {
-    return musicWorkers.submit(playback);
+  void rejectBusyAnnouncement(Identity identity, long sequence) {
+    var announcement = findAnnouncement(identity, sequence);
+    if (announcement != null) {
+      rejectedAnnouncement(announcement, "busy");
+    }
+  }
+
+  Playback claimAnnouncement(Identity identity, long sequence) {
+    var announcement = findAnnouncement(identity, sequence);
+    if (announcement == null || !isCurrent(identity)
+        || !announcements.remove(identity.deviceKey(), announcement)) {
+      return null;
+    }
+    return isPlayable(announcement.payload()) ? announcement.payload() : null;
+  }
+
+  Future<?> submitPlayback(Runnable playback) {
+    return playbackWorkers.submit(playback);
   }
 
   String speechText(String reply) {
@@ -338,15 +402,26 @@ public class RodakVoiceRuntime {
 
   record VoiceReply(String text, Track track) {}
 
-  private static final class MusicTurn {
+  private static final class VoiceTurn {
     private final Identity identity;
     private volatile Track track;
 
-    private MusicTurn(Identity identity) {
+    private VoiceTurn(Identity identity) {
       this.identity = identity;
     }
   }
 
-  private record MusicAnnouncement(Identity identity, Track track, long sequence, Instant expiresAt,
-      int retries) {}
+  sealed
+  interface Playback
+  permits MusicPlayback, NoticePlayback
+  {
+    }
+
+  record MusicPlayback(Track track) implements Playback {}
+
+  record NoticePlayback(NoticeReady notice) implements Playback {}
+
+    private record Announcement(Identity identity, Playback payload, long sequence,
+        Instant expiresAt,
+        int retries) {}
 }

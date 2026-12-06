@@ -57,7 +57,6 @@ public class McpProtocolDeal {
   private static final int HANDSHAKE_TIMEOUT_SECONDS = 5;
   private static final int METHOD_NOT_FOUND = -32601;
   private static final int UNSUPPORTED_PROTOCOL_VERSION = -32022;
-  private static final long LEGACY_DEVICE_REQUEST_ID = 1L;
   private static final String TOOL_ERROR = "call tool error";
 
   private final RedisUtil redisUtil;
@@ -116,8 +115,7 @@ public class McpProtocolDeal {
     }
     if (connection.legacyDevice) {
       try {
-        connection.send(McpProtocolSend.message(new Initialize(null, false, connection.vision),
-            LEGACY_DEVICE_REQUEST_ID, false));
+        connection.sendUntracked(new Initialize(null, false, connection.vision));
         loadTools(connection);
       } catch (IOException e) {
         log.debug("Legacy device MCP warmup failed for {}", connection.key);
@@ -281,17 +279,6 @@ public class McpProtocolDeal {
   public void dealMcp(JSONObject payload, String serverName, String chatId, Session session) {
     Connection connection = connections.get(new ConnectionKey(serverName, chatId));
     if (connection == null || connection.session != session || !connection.isActive()) {
-      return;
-    }
-    if (connection.legacyDevice) {
-      // Old devices reuse ID 1 for initialize, listing and calls. Match the result shape.
-      if (payload.get("result")instanceof JSONObject result
-          && result.containsKey(connection.isReady() ? "content" : "tools")) {
-        CompletableFuture<JSONObject> request = connection.pending.remove(LEGACY_DEVICE_REQUEST_ID);
-        if (request != null) {
-          request.complete(result);
-        }
-      }
       return;
     }
     if (!"2.0".equals(payload.get("jsonrpc")) || payload.containsKey("method")) {
@@ -483,11 +470,9 @@ public class McpProtocolDeal {
 
     private synchronized CompletableFuture<JSONObject> request(McpRequest request,
         int timeoutSeconds) {
-      long id = legacyDevice ? LEGACY_DEVICE_REQUEST_ID : ++nextId;
+      long id = ++nextId;
       CompletableFuture<JSONObject> response = new CompletableFuture<>();
-      if (pending.putIfAbsent(id, response) != null) {
-        return CompletableFuture.failedFuture(new IOException("MCP request already pending"));
-      }
+      pending.put(id, response);
       response.whenComplete((result, error) -> pending.remove(id, response));
       if (endpoint && request instanceof ServerDiscover) {
         endpointDiscoveryId = id;
@@ -502,6 +487,10 @@ public class McpProtocolDeal {
         response.completeExceptionally(e);
       }
       return response;
+    }
+
+    private synchronized void sendUntracked(McpRequest request) throws IOException {
+      send(McpProtocolSend.message(request, ++nextId, endpoint));
     }
 
     private synchronized void send(String message) throws IOException {

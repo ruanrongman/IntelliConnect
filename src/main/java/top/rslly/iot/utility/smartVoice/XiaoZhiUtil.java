@@ -574,51 +574,6 @@ public class XiaoZhiUtil {
     XiaoZhiWebsocket.voiceContent.put(chatId, "");
   }
 
-  private int getPunctuationPos(String str) {
-    Set<Character> punctuationSet = new HashSet<>();
-    String punctuations = "？！：；~。～";
-    String[] englishPunctuations = {"? ", "! ", "\" ", " \"", ": ", ", ", ". "};
-    for (char c : punctuations.toCharArray()) {
-      punctuationSet.add(c);
-    }
-    for (int i = 0; i < str.length(); i++) {
-      char c = str.charAt(i);
-      if (punctuationSet.contains(c))
-        return i;
-    }
-    for (String item : englishPunctuations) {
-      int idx = str.indexOf(item);
-      if (idx != -1) {
-        return idx;
-      }
-    }
-    return -1;
-  }
-
-  /**
-   * 移除字符串中的Emoji
-   * 
-   * @param text 源字符串
-   * @return 移除后的字符串
-   */
-  private String removeEmoji(String text) {
-    if (text == null)
-      return null;
-
-    // 匹配 Emoji 的正则表达式
-    String emojiRegex = "[\\x{1F600}-\\x{1F64F}]|" + // 表情符号
-        "[\\x{1F300}-\\x{1F5FF}]|" + // 符号和象形文字
-        "[\\x{1F680}-\\x{1F6FF}]|" + // 交通和地图符号
-        "[\\x{1F1E0}-\\x{1F1FF}]|" + // 国旗
-        "[\\x{2600}-\\x{26FF}]|" + // 杂项符号
-        "[\\x{2700}-\\x{27BF}]|" + // 装饰符号
-        "[\\x{1F900}-\\x{1F9FF}]|" + // 补充符号
-        "[\\x{1FA70}-\\x{1FAFF}]|" + // 其他符号
-        "[\\x{FE0F}]"; // 变体选择器
-
-    return text.replaceAll(emojiRegex, "");
-  }
-
   /**
    * 清空Redis历史缓存
    * 
@@ -900,7 +855,7 @@ public class XiaoZhiUtil {
             // 不允许处理空字符串
             if (StringUtils.isEmpty(sentence))
               break;
-            if (StringUtils.isEmpty(removeEmoji(sentence)))
+            if (StringUtils.isEmpty(SpeechText.removeEmoji(sentence)))
               break;
             enqueueTtsTask(playbackTasks, prefetchWindow, chatId, sentence, productId, generation);
             answerStrBuffer.setLength(0);
@@ -918,10 +873,10 @@ public class XiaoZhiUtil {
             continue;
           }
           // 纯Emoji处理
-          if (StringUtils.isEmpty(removeEmoji(element).trim())) {
+          if (StringUtils.isEmpty(SpeechText.removeEmoji(element).trim())) {
             continue;
           }
-          int pIdx = this.getPunctuationPos(element);
+          int pIdx = SpeechText.punctuationPosition(element);
           if (pIdx != -1) {
             String eBefore = element.substring(0, pIdx + 1);
             String eAfter = element.substring(pIdx + 1);
@@ -1225,7 +1180,7 @@ public class XiaoZhiUtil {
     if (text == null) {
       return false;
     }
-    String normalized = removeEmoji(text).trim();
+    String normalized = SpeechText.removeEmoji(text).trim();
     if (normalized.isEmpty()) {
       return false;
     }

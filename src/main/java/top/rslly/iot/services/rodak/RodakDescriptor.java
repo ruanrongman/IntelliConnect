@@ -32,6 +32,8 @@ import top.rslly.iot.models.RodakDeviceEntity;
 
 @Component
 public class RodakDescriptor {
+  public static final String OUTPUT_CAPTION = "output_caption";
+  public static final String INBOX_CHANGED = "inbox/changed";
   public static final String DEVICES = "/api/v1/aiot/devices";
   public static final String VOICE = DEVICES + "/realtime-voice";
   private static final Set<Integer> VOICE_SAMPLE_RATES = Set.of(16000, 24000, 48000);
@@ -89,7 +91,8 @@ public class RodakDescriptor {
       endpoints.putAll(Map.of("heartbeat", DEVICES + "/heartbeat",
           "telemetry", DEVICES + "/telemetry", "shadowReport", DEVICES + "/shadow/report",
           "shadowDesired", DEVICES + "/shadow/desired", "commandsPull",
-          DEVICES + "/commands/pull"));
+          DEVICES + "/commands/pull", "inbox", DEVICES + "/inbox",
+          "inboxActions", DEVICES + "/inbox/actions"));
     }
     return Map.ofEntries(entry("module", "aiot"), entry("protocol", "rodak-aiot"),
         entry("protocolVersion", 1), entry("schema", "rodak-aiot/1"),
@@ -109,11 +112,14 @@ public class RodakDescriptor {
     String base = origin(requestOrigin);
     String key = device.getDeviceKey();
     String prefix = "devices/" + key + "/";
-    var topics = Map.of("telemetry", prefix + "telemetry",
+    var topics = new LinkedHashMap<>(Map.of("telemetry", prefix + "telemetry",
         "shadow_report", prefix + "shadow/report", "shadow_desired", prefix + "shadow/desired",
         "ota_notify", prefix + "ota/notify", "ota_progress", prefix + "ota/progress",
         "commands", prefix + "commands/+", "pc_status", prefix + "pc_status",
-        "home_prefix", "rymcu/home/v1");
+        "home_prefix", "rymcu/home/v1"));
+    if (dataEnabled && mqttEnabled) {
+      topics.put("inbox_changed", prefix + INBOX_CHANGED);
+    }
     var mqtt = Map.ofEntries(entry("protocol_version", 2), entry("broker_address", broker(base)),
         entry("broker_port", mqttPort), entry("username", key), entry("password", token),
         entry("http_base_url", base), entry("http_bearer_token", token),
@@ -140,7 +146,7 @@ public class RodakDescriptor {
     result.put("uplink", VOICE_UPLINK.wire());
     result.put("downlink", downlink.wire());
     result.put("limits", Map.of("maxAudioFrameBytes", 8192, "maxControlBytes", 65536));
-    result.put("features", List.of());
+    result.put("features", List.of(OUTPUT_CAPTION));
     result.put("capabilities", List.of("session", "audio-input", "audio-output",
         "speech-boundaries", "interrupt", "assistant-events"));
     result.put("events", List.of("session.open", "session.ready", "input.start", "input.stop",

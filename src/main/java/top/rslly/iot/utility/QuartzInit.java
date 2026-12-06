@@ -25,6 +25,8 @@ import org.springframework.boot.CommandLineRunner;
 import org.springframework.stereotype.Component;
 import top.rslly.iot.models.TimeScheduleEntity;
 import top.rslly.iot.services.agent.TimeScheduleServiceImpl;
+import top.rslly.iot.services.rodak.RodakConversation;
+import top.rslly.iot.services.rodak.RodakTodoScheduler;
 import top.rslly.iot.utility.ai.tools.RemindJob;
 
 import java.util.List;
@@ -34,6 +36,8 @@ import java.util.List;
 public class QuartzInit implements CommandLineRunner {
   @Autowired
   private TimeScheduleServiceImpl timeScheduleService;
+  @Autowired
+  private RodakTodoScheduler rodakTodoScheduler;
 
   @Override
   public void run(String... args) throws Exception {
@@ -41,10 +45,14 @@ public class QuartzInit implements CommandLineRunner {
     List<TimeScheduleEntity> timeScheduleEntities = timeScheduleService.findAll();
     QuartzManager.init();
     for (var s : timeScheduleEntities) {
+      if (RodakConversation.isNativeTodo(s)) {
+        continue;
+      }
       // CronChecker.isCronExpired(cronExpression)
       if (!QuartzCronDateUtils.isCronExpired(s.getCron())) {
         String groupName = s.getAppid() + ":" + s.getOpenid();
-        String chatId = s.getAppid() + s.getOpenid();
+        String chatId =
+            RodakConversation.scheduleChatId(s.getAppid(), s.getOpenid(), s.getProductId());
         QuartzManager.addJob(s.getTaskName(), groupName, s.getTaskName(), groupName,
             RemindJob.class, s.getCron(), s.getOpenid(), s.getAppid(), s.getExec(),
             chatId, s.getProductId(), s.getExecCommand());
@@ -52,6 +60,7 @@ public class QuartzInit implements CommandLineRunner {
         timeScheduleService.deleteByAppidAndOpenidAndTaskName(s.getAppid(), s.getOpenid(),
             s.getTaskName());
     }
+    rodakTodoScheduler.restore();
 
   }
 }

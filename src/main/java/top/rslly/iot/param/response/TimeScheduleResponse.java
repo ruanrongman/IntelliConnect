@@ -31,6 +31,9 @@ public class TimeScheduleResponse {
   private boolean cronValid;
   private String appid;
   private boolean exec;
+  private String taskMode;
+  private String rodakDeviceId;
+  private String rodakDeviceKey;
   private String execCommand;
   private Integer productId;
   private String productName;

@@ -20,10 +20,15 @@
 package top.rslly.iot.dao;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import jakarta.persistence.LockModeType;
 import top.rslly.iot.models.TimeScheduleEntity;
 
 import jakarta.transaction.Transactional;
 import java.util.List;
+import java.util.Optional;
 
 public interface TimeScheduleRepository extends JpaRepository<TimeScheduleEntity, Long> {
   List<TimeScheduleEntity> findAllByAppidAndOpenid(String appid, String openid);
@@ -36,6 +41,22 @@ public interface TimeScheduleRepository extends JpaRepository<TimeScheduleEntity
   List<TimeScheduleEntity> findAllByProductIdIn(List<Integer> productIds);
 
   List<TimeScheduleEntity> findAllById(int id);
+
+  @Query("select s.appid as appid, s.openid as openid from TimeScheduleEntity s where s.id = :id")
+  Optional<Recipient> findRecipient(@Param("id") int id);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  Optional<TimeScheduleEntity> findLockedById(int id);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  List<TimeScheduleEntity> findAllLockedByAppidAndOpenidAndTaskName(String appid, String openid,
+      String taskName);
+
+  interface Recipient {
+    String getAppid();
+
+    String getOpenid();
+  }
 
   @Transactional
   List<TimeScheduleEntity> deleteAllById(int id);

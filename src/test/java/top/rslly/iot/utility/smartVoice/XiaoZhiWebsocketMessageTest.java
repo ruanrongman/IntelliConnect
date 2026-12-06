@@ -153,7 +153,8 @@ class XiaoZhiWebsocketMessageTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
-  void legacyMcpHelloUsesOriginalWireFormat(boolean registering) throws Exception {
+  void legacyMcpHelloKeepsOriginalEnvelopeAndUsesDistinctRequestIds(boolean registering)
+      throws Exception {
     String chatId = registering ? "register-mcp-test" : "bound-legacy-mcp-test";
     Session session = mock(Session.class);
     RemoteEndpoint.Basic remote = mock(RemoteEndpoint.Basic.class);
@@ -196,29 +197,34 @@ class XiaoZhiWebsocketMessageTest {
             "capabilities":{"vision":{"url":"https://vision.example/explain",
               "token":"Bearer test-token"}}}}}
           """), JSON.parseObject(frames.poll(2, TimeUnit.SECONDS)));
-      Assertions.assertEquals(
-          JSON.parseObject(
+      var list = JSON.parseObject(frames.poll(2, TimeUnit.SECONDS));
+      int listId = list.getJSONObject("payload").getIntValue("id");
+      Assertions.assertTrue(listId > 1);
+      String expectedList =
+          """
+              {"type":"mcp","payload":{"jsonrpc":"2.0","id":%d,"method":"tools/list","params":{"cursor":""}}}
               """
-                  {"type":"mcp","payload":{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor":""}}}
-                  """),
-          JSON.parseObject(frames.poll(2, TimeUnit.SECONDS)));
+              .formatted(listId);
+      Assertions.assertEquals(JSON.parseObject(expectedList), list);
       endpoint.onMessage("""
-          {"type":"mcp","payload":{"id":1,"result":{
+          {"type":"mcp","payload":{"jsonrpc":"2.0","id":1,"result":{
             "protocolVersion":"2024-11-05","serverInfo":{"name":"legacy-device"}}}}
           """, session);
       endpoint.onMessage("""
-          {"type":"mcp","payload":{"id":1,"result":{
+          {"type":"mcp","payload":{"jsonrpc":"2.0","id":%d,"result":{
             "tools":[{"name":"legacy-tool","inputSchema":{"type":"object"}}]}}}
-          """, session);
+          """.formatted(listId), session);
       verify(redis, timeout(2000)).set(eq(serverName + chatId), any());
       var result = CompletableFuture.supplyAsync(
           () -> protocol.callTool(serverName, chatId, session, "legacy-tool", Map.of(), 3));
       var call = JSON.parseObject(frames.poll(2, TimeUnit.SECONDS)).getJSONObject("payload");
       Assertions.assertEquals("tools/call", call.getString("method"));
-      Assertions.assertEquals(1, call.getIntValue("id"));
+      int callId = call.getIntValue("id");
+      Assertions.assertTrue(callId > listId);
       endpoint.onMessage("""
-          {"type":"mcp","payload":{"result":{"content":[{"type":"text","text":"legacy-ok"}]}}}
-          """, session);
+          {"type":"mcp","payload":{"jsonrpc":"2.0","id":%d,
+            "result":{"content":[{"type":"text","text":"legacy-ok"}]}}}
+          """.formatted(callId), session);
       Assertions.assertTrue(result.get(2, TimeUnit.SECONDS).contains("legacy-ok"));
     } finally {
       XiaoZhiWebsocket.clients.remove(chatId, session);

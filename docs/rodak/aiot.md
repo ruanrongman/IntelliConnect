@@ -6,7 +6,7 @@
 
 下表中的 HTTP 路径以 `/api/v1/aiot/devices` 开头，请求携带 `Authorization: Bearer <device-token>`。HTTP 响应体使用 `code`、`message`、`data`。例如鉴权失败会返回 HTTP 401，业务错误可能在 HTTP 200 中通过 `code` 返回。上报和回执的 JSON 请求体上限为 65,536 字节。
 
-MQTT Broker 和主题由凭据响应的 `unifiedMqtt` 下发。使用 `broker_address` 和 `broker_port` 连接，以 `username` 和 `password` 登录。用户名为 `deviceKey`，密码为设备 JWT。BigSmart 的客户端 ID 为 `rodakos_` 加去掉冒号的小写 MAC，例如 `rodakos_aabbccddeeff`。下表的 MQTT 路径以 `devices/{deviceKey}/` 开头。设备使用自己的主题，按表中方向发布或订阅。平台下行以 QoS 1、非保留消息发送。
+MQTT Broker 和主题由凭据响应的 `unifiedMqtt` 下发。使用 `broker_address` 和 `broker_port` 连接，以 `username` 和 `password` 登录。用户名为 `deviceKey`，密码为设备 JWT。BigSmart 的客户端 ID 为 `rodakos_` 加去掉冒号的小写 MAC，例如 `rodakos_aabbccddeeff`。下表的 MQTT 路径以 `devices/{deviceKey}/` 开头。设备使用自己的主题，按表中方向发布或订阅。设备影子和命令以 QoS 1、非保留消息下发。
 
 | 操作 | HTTP | MQTT |
 | --- | --- | --- |
@@ -16,6 +16,7 @@ MQTT Broker 和主题由凭据响应的 `unifiedMqtt` 下发。使用 `broker_ad
 | 获取目标状态 | `GET /shadow/desired` | 订阅 `shadow/desired` |
 | 接收普通命令 | `GET /commands/pull?limit=20` | 订阅 `commands/+` |
 | 确认命令 | `POST /commands/{commandNo}/ack` | 发布 `commands/{commandNo}/ack` |
+| 同步消息中心 | `GET /inbox`、`POST /inbox/actions` | 订阅 QoS 0 的 `inbox/changed`，见[设备通知协议](notification.md) |
 
 例如凭据响应的 `data.unifiedMqtt` 包含以下字段。`protocol_version` 是描述的版本，主题按设备下发。表中列出了 IntelliConnect 当前用于状态和命令的主题。
 

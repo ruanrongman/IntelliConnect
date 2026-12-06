@@ -19,6 +19,7 @@ import { useRouter } from 'vue-router'
 import { getTimeSchedule } from '@/api/timeSchedule'
 import HeaderCard from './HeaderCard.vue'
 import NewSchedule from './add_schedule.vue'
+import { scheduleMode } from './taskMode'
 import Mytable from './Mytable.vue'
 
 const router = useRouter()
@@ -29,8 +30,9 @@ let requestInFlight = false
 
 const scheduleSummary = computed(() => ({
   total: schedules.value.length,
-  command: schedules.value.filter((item) => item.exec === true || item.exec === 'true').length,
-  reminder: schedules.value.filter((item) => item.exec === false || item.exec === 'false').length,
+  command: schedules.value.filter((item) => scheduleMode(item) === 'execute').length,
+  reminder: schedules.value.filter((item) => scheduleMode(item) === 'remind').length,
+  todo: schedules.value.filter((item) => scheduleMode(item) === 'todo').length,
 }))
 
 const fetchTimeSchedule = async () => {

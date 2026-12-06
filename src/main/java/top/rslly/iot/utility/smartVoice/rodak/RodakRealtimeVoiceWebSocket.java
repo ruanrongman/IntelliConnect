@@ -74,6 +74,7 @@ public class RodakRealtimeVoiceWebSocket {
   private static final int CONTROL_LIMIT = 65536;
   private static final int MAX_CAPTURE_BYTES = SAMPLE_RATE * 2 * 20;
   private static final int VAD_WINDOW = 512 * 2;
+  private static final int PLAYBACK_MIN_SPEECH_MS = 160;
   private static final int BARGE_IN_PREROLL_MS = 300;
   private static final int BARGE_IN_PREROLL_FRAMES =
       BARGE_IN_PREROLL_MS / RodakDescriptor.VOICE_UPLINK.frameDurationMs();
@@ -87,7 +88,7 @@ public class RodakRealtimeVoiceWebSocket {
   private static final String DEVICE_VAD = "device-authoritative";
   private static final Set<String> KNOWN_FEATURES =
       Set.of("mcp", "device_vad_epoch", "announce", "announceSeq", "turn_accepted",
-          "turn_progress");
+          "turn_progress", RodakDescriptor.OUTPUT_CAPTION);
   private static final Set<String> KNOWN_VAD_STRATEGIES =
       Set.of(RodakDescriptor.SERVER_VAD, RodakDescriptor.HYBRID_VAD, DEVICE_VAD);
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -101,6 +102,7 @@ public class RodakRealtimeVoiceWebSocket {
   private long inputSequence;
   private long outputSequence;
   private long playbackEpoch;
+  private long nextTurnEpoch;
   private long lastOutputEpoch;
   private long vadSequence;
   private long vadPlaybackEpoch;
@@ -111,8 +113,11 @@ public class RodakRealtimeVoiceWebSocket {
   private VoiceFormat downlink;
   private boolean inputOpen;
   private boolean announceSession;
+  private Future<?> openDeadline;
   private boolean turnAcceptedEnabled;
   private boolean turnProgressEnabled;
+  private boolean awaitingAcceptedReply;
+  private boolean captionsEnabled;
   private long acceptedTurnCount;
   private boolean closed;
   private OpusDecoder decoder;
@@ -121,6 +126,7 @@ public class RodakRealtimeVoiceWebSocket {
   private final ArrayDeque<UplinkFrame> playbackUplink = new ArrayDeque<>();
   private int vadOffset;
   private Turn current;
+  private Turn processingInput;
 
   public static class Handshake extends ServerEndpointConfig.Configurator {
     @Override
@@ -137,7 +143,7 @@ public class RodakRealtimeVoiceWebSocket {
   }
 
   @OnOpen
-  public void onOpen(Session session) {
+  public synchronized void onOpen(Session session) {
     socket = session;
     runtime = SpringBeanUtils.getBean(RodakVoiceRuntime.class);
     try {
@@ -153,7 +159,8 @@ public class RodakRealtimeVoiceWebSocket {
       socket.getUserProperties().put("org.apache.tomcat.websocket.BLOCKING_SEND_TIMEOUT", 2500L);
       decoder = new OpusDecoder(SAMPLE_RATE, 1);
       lastActivity = System.nanoTime();
-      runtime.connect(device, this);
+      openDeadline = runtime.scheduleVoiceTimer(this::expireHandshake,
+          TimeUnit.SECONDS.toNanos(10));
     } catch (SecurityException e) {
       close(1008, "unauthorized");
     } catch (Exception e) {
@@ -161,9 +168,15 @@ public class RodakRealtimeVoiceWebSocket {
     }
   }
 
+  private synchronized void expireHandshake() {
+    if (sessionId == null) {
+      close(1002, "session.open timeout");
+    }
+  }
+
   @OnMessage
   public synchronized void onText(String text) {
-    if (closed || !runtime.registered(device, this)) {
+    if (closed || (sessionId != null && !runtime.registered(device, this))) {
       return;
     }
     lastActivity = System.nanoTime();
@@ -192,9 +205,17 @@ public class RodakRealtimeVoiceWebSocket {
       switch (type) {
         case "input.start" -> {
           fields(event, "mode");
+          String mode = null;
           if (event.has("mode")) {
-            require(Set.of("manual-stop", "auto-stop", "realtime").contains(string(event, "mode")));
+            mode = string(event, "mode");
+            require(Set.of("manual-stop", "auto-stop", "realtime").contains(mode));
           }
+          // RodakOS re-arms realtime input after receiving output.stop.
+          if (inputOpen && "realtime".equals(mode) && (processingInput != null
+              || (current != null && current.bargeIn && !current.outputStarted))) {
+            return;
+          }
+          discardProcessingInput();
           inputOpen = true;
           if (current == null || !current.capturing) {
             interruptTurn("input.start");
@@ -206,6 +227,7 @@ public class RodakRealtimeVoiceWebSocket {
           fields(event, "text");
           string(event, "text");
           inputOpen = false;
+          discardProcessingInput();
           playbackUplink.clear();
           interruptTurn("wake.detected");
         }
@@ -223,14 +245,16 @@ public class RodakRealtimeVoiceWebSocket {
           String reason = string(event, "reason");
           long epoch = playbackEpoch(event);
           if ("vad_detected".equals(reason)) {
-            if (canCaptureBargeIn(epoch == 0 ? lastOutputEpoch : epoch)
-                || canCaptureProcessingInterrupt(epoch)) {
+            if (canCaptureProcessingInterrupt(epoch)) {
+              startProcessingInput("playback.abort");
+            } else if (canCaptureBargeIn(epoch == 0 ? lastOutputEpoch : epoch)) {
               startBargeIn("playback.abort");
             } else if (!inputOpen && matchesPlayback(event) && current != null && current.playing) {
               interruptTurn("playback.abort");
             }
           } else if ((epoch == 0 || epoch == playbackEpoch) && current != null
               && !current.capturing) {
+            discardProcessingInput();
             interruptTurn("playback.abort");
             playbackUplink.clear();
           }
@@ -243,6 +267,8 @@ public class RodakRealtimeVoiceWebSocket {
         }
         default -> throw new IllegalArgumentException("invalid event");
       }
+    } catch (SecurityException e) {
+      close(1008, "device authorization ended");
     } catch (IllegalArgumentException | com.fasterxml.jackson.core.JsonProcessingException e) {
       protocolError();
     } catch (Exception e) {
@@ -267,13 +293,22 @@ public class RodakRealtimeVoiceWebSocket {
       require(
           decoder.decode(frame.payload(), 0, frame.payload().length, pcm, 0, samples,
               false) == samples);
+      if (processingInput != null) {
+        if (processingInput.capturing) {
+          captureAudio(processingInput, pcm, detectSpeech(pcm));
+        }
+        return;
+      }
       if (current != null && !current.capturing) {
         if (current.playing) {
           retainPlaybackUplink(pcm);
+          if (detectSpeech(pcm, PLAYBACK_MIN_SPEECH_MS).started()) {
+            startBargeIn("playback.vad");
+          }
         } else if (canCaptureProcessingInterrupt(0)) {
           retainPlaybackUplink(pcm);
           if (serverVad != null && detectSpeech(pcm).started()) {
-            startBargeIn("processing.vad");
+            startProcessingInput("processing.vad");
           }
         }
         return;
@@ -286,18 +321,21 @@ public class RodakRealtimeVoiceWebSocket {
       if (current == null) {
         return;
       }
-      Turn turn = current;
-      appendAudio(turn, pcm);
-      boolean awaitingDeviceEnd = deviceBoundary != 0
-          && System.nanoTime() - deviceBoundary < TimeUnit.SECONDS.toNanos(3);
-      turn.serverEndPending |= boundary.ended();
-      if ((!awaitingDeviceEnd && turn.serverEndPending) || turn.pcm.size() >= MAX_CAPTURE_BYTES) {
-        finishInput();
-      }
+      captureAudio(current, pcm, boundary);
     } catch (IllegalArgumentException | OpusException e) {
       protocolError();
     } catch (Exception e) {
       close(1011, "voice unavailable");
+    }
+  }
+
+  private void captureAudio(Turn turn, byte[] pcm, VadBoundary boundary) throws IOException {
+    appendAudio(turn, pcm);
+    boolean awaitingDeviceEnd = deviceBoundary != 0
+        && System.nanoTime() - deviceBoundary < TimeUnit.SECONDS.toNanos(3);
+    turn.serverEndPending |= boundary.ended();
+    if ((!awaitingDeviceEnd && turn.serverEndPending) || turn.pcm.size() >= MAX_CAPTURE_BYTES) {
+      finishInput();
     }
   }
 
@@ -308,6 +346,10 @@ public class RodakRealtimeVoiceWebSocket {
   }
 
   private VadBoundary detectSpeech(byte[] pcm) {
+    return detectSpeech(pcm, 0);
+  }
+
+  private VadBoundary detectSpeech(byte[] pcm, int minSpeechDurationMs) {
     if (serverVad == null)
       return new VadBoundary(false, false);
     boolean started = false;
@@ -318,7 +360,7 @@ public class RodakRealtimeVoiceWebSocket {
       offset += count;
       vadOffset += count;
       if (vadOffset == VAD_WINDOW) {
-        var boundary = serverVad.listen(vadWindow);
+        var boundary = serverVad.listen(vadWindow, minSpeechDurationMs);
         vadOffset = 0;
         if (boundary != null) {
           started |= boundary.containsKey("start");
@@ -367,6 +409,8 @@ public class RodakRealtimeVoiceWebSocket {
     require(!wantsProgress || wantsAccepted);
     turnAcceptedEnabled = wantsAccepted && !announceSession;
     turnProgressEnabled = wantsProgress && turnAcceptedEnabled;
+    captionsEnabled = features.has(RodakDescriptor.OUTPUT_CAPTION)
+        && number(features, RodakDescriptor.OUTPUT_CAPTION, 1) == 1;
     if (turnAcceptedEnabled) {
       socket.setMaxIdleTimeout(150_000);
     }
@@ -397,6 +441,9 @@ public class RodakRealtimeVoiceWebSocket {
         return;
       }
     }
+    boolean connected = runtime.connect(device, this, announceSession);
+    openDeadline.cancel(false);
+    openDeadline = null;
     sessionId = UUID.randomUUID().toString();
     send(Map.of("event", "session.ready", "sessionId", sessionId, "generation", generation,
         "protocol", "rodak-realtime-voice", "protocolVersion", 1, "transport", "websocket",
@@ -405,15 +452,26 @@ public class RodakRealtimeVoiceWebSocket {
     LOG.debug("Rodak voice ready sessionId={} generation={} vad={} downlink={}",
         sessionId, generation, vadStrategy, downlink);
     if (announceSession) {
-      Track track = runtime.claimMusic(device, announceSeq);
-      if (track == null) {
+      if (!connected) {
+        runtime.rejectBusyAnnouncement(device, announceSeq);
+        endSession("announce-busy");
+        return;
+      }
+      var playback = runtime.claimAnnouncement(device, announceSeq);
+      if (playback == null) {
         endSession("announce-expired");
         return;
       }
-      Turn turn = new Turn(++playbackEpoch, runtime.nanoTime());
+      Turn turn = new Turn(++nextTurnEpoch, runtime.nanoTime());
+      playbackEpoch = turn.epoch;
       turn.capturing = false;
       current = turn;
-      turn.work = runtime.submitMusic(() -> playAnnouncement(turn, track, announceSeq));
+      turn.work = runtime.submitPlayback(() -> {
+        switch (playback) {
+          case RodakVoiceRuntime.MusicPlayback music -> playMusic(turn, music.track(), announceSeq);
+          case RodakVoiceRuntime.NoticePlayback notice -> playNotice(turn, notice.notice().body());
+        }
+      });
     }
   }
 
@@ -438,20 +496,29 @@ public class RodakRealtimeVoiceWebSocket {
               && !processingInterrupt)) {
         return;
       }
-      if (processingInterrupt || playbackInterrupt) {
+      if (processingInterrupt) {
+        startProcessingInput("vad.start");
+      } else if (playbackInterrupt) {
         startBargeIn("vad.start");
       } else if (current == null) {
         playbackUplink.clear();
         startTurn();
       }
+      Turn capture = processingInput != null ? processingInput : current;
+      if (capture == null || !capture.capturing) {
+        return;
+      }
       vadSequence = sequence;
       vadPlaybackEpoch = epoch;
-      vadCaptureEpoch = current.epoch;
+      vadCaptureEpoch = capture.epoch;
       deviceBoundary = System.nanoTime();
-      current.serverEndPending = false;
-    } else if (current != null && current.capturing && current.epoch == vadCaptureEpoch
-        && sequence == vadSequence && epoch == vadPlaybackEpoch) {
-      finishInput();
+      capture.serverEndPending = false;
+    } else {
+      Turn capture = processingInput != null ? processingInput : current;
+      if (capture != null && capture.capturing && capture.epoch == vadCaptureEpoch
+          && sequence == vadSequence && epoch == vadPlaybackEpoch) {
+        finishInput();
+      }
     }
   }
 
@@ -466,14 +533,42 @@ public class RodakRealtimeVoiceWebSocket {
   }
 
   private void startBargeIn(String event) throws IOException {
+    if (processingInput != null) {
+      promoteProcessingInput(event);
+      return;
+    }
     interruptTurn(event);
     startTurn();
+    current.bargeIn = true;
+    copyInterruptionOnset(current);
+  }
+
+  private void startProcessingInput(String event) {
+    if (processingInput == null) {
+      resetServerVad();
+      deviceBoundary = 0;
+      processingInput = newInputTurn();
+      processingInput.bargeIn = true;
+      processingInput.interruptionEvent = event;
+      armDeadline(processingInput, runtime.nanoTime() + ASR_TIMEOUT);
+      copyInterruptionOnset(processingInput);
+    }
+  }
+
+  private void promoteProcessingInput(String event) throws IOException {
+    interruptTurn(event);
+    current = processingInput;
+    processingInput = null;
+    playbackEpoch = current.epoch;
+  }
+
+  private void copyInterruptionOnset(Turn turn) {
     // Keep the words spoken while the device was confirming the interruption.
     long threshold = runtime.nanoTime() - TimeUnit.MILLISECONDS.toNanos(BARGE_IN_PREROLL_MS);
     while (!playbackUplink.isEmpty()) {
       UplinkFrame frame = playbackUplink.removeFirst();
       if (frame.receivedAt() - threshold >= 0) {
-        appendAudio(current, frame.pcm());
+        appendAudio(turn, frame.pcm());
         detectSpeech(frame.pcm());
       }
     }
@@ -497,20 +592,32 @@ public class RodakRealtimeVoiceWebSocket {
 
   private void startTurn() {
     deviceBoundary = 0;
-    Turn turn = new Turn(++playbackEpoch, runtime.nanoTime());
-    current = turn;
+    current = newInputTurn();
+    playbackEpoch = current.epoch;
+  }
+
+  private Turn newInputTurn() {
+    Turn turn = new Turn(++nextTurnEpoch, runtime.nanoTime());
     turn.provider = runtime.asrProvider(device.productId());
     turn.asr = runtime.startAsr(turn.provider, sessionId + "-" + turn.epoch);
+    return turn;
   }
 
   private void finishInput() throws IOException {
-    if (current == null || !current.capturing) {
+    Turn turn = processingInput != null ? processingInput : current;
+    if (turn == null || !turn.capturing) {
       return;
     }
-    Turn turn = current;
     turn.capturing = false;
     if (turn.pcm.size() == 0) {
-      cancelTurn("empty-input");
+      if (turn == processingInput) {
+        discardProcessingInput();
+      } else {
+        cancelTurn("empty-input");
+        if (awaitingAcceptedReply) {
+          retryAfterEmptyInput();
+        }
+      }
       return;
     }
     try {
@@ -518,8 +625,12 @@ public class RodakRealtimeVoiceWebSocket {
         armDeadline(turn, runtime.nanoTime() + ASR_TIMEOUT);
       turn.work = runtime.submit(() -> respond(turn));
     } catch (RejectedExecutionException e) {
-      cancelTurn("busy");
-      sendError("voice-busy", "voice workers are busy", true);
+      if (turn == processingInput) {
+        discardProcessingInput();
+      } else {
+        cancelTurn("busy");
+        sendError("voice-busy", "voice workers are busy", true);
+      }
     }
   }
 
@@ -530,6 +641,7 @@ public class RodakRealtimeVoiceWebSocket {
       long now = runtime.nanoTime();
       long id = acceptedTurnCount + 1;
       send(Map.of("event", "turn.accepted", "sessionId", sessionId, "turnId", id));
+      awaitingAcceptedReply = true;
       acceptedTurnCount = id;
       turn.id = id;
       turn.responseDeadline = now + ACCEPTED_TURN_TIMEOUT;
@@ -617,8 +729,13 @@ public class RodakRealtimeVoiceWebSocket {
   }
 
   private synchronized void checkTurnDeadline(Turn turn, long deadline) {
-    if (!ownsTurn(turn) || turn.deadlineTask == null || turn.deadline != deadline)
+    if ((!ownsTurn(turn) && processingInput != turn) || turn.deadlineTask == null
+        || turn.deadline != deadline)
       return;
+    if (processingInput == turn) {
+      discardProcessingInput();
+      return;
+    }
     long effectiveDeadline =
         turn.playing ? turn.lastAudioAt + AUDIO_GAP_TIMEOUT : turn.deadline;
     if (effectiveDeadline - runtime.nanoTime() > 0) {
@@ -655,8 +772,12 @@ public class RodakRealtimeVoiceWebSocket {
     try {
       cancelTurn("timeout");
       if (!playing) {
-        sendError("voice-turn-timeout", "voice turn timed out", false);
-        close(1000, "voice turn timed out");
+        if (awaitingAcceptedReply && turn.id == 0) {
+          retryAfterEmptyInput();
+        } else {
+          sendError("voice-turn-timeout", "voice turn timed out", false);
+          close(1000, "voice turn timed out");
+        }
       }
     } catch (IOException e) {
       close(1011, "send failed");
@@ -667,13 +788,26 @@ public class RodakRealtimeVoiceWebSocket {
     clearDeadline(turn);
     clearPendingProgressTask(turn);
     sendError(code, message, true);
-    turn.errorSent = true;
+  }
+
+  private void retryAfterEmptyInput() throws IOException {
+    sendError("voice-input-not-recognized", "interruption speech was not recognized", true);
+  }
+
+  private synchronized boolean handleRecognition(Turn turn, String text) throws IOException {
+    if (turn == processingInput) {
+      if (text == null || text.isBlank()) {
+        return false;
+      }
+      promoteProcessingInput(turn.interruptionEvent);
+    }
+    return canRespond(turn);
   }
 
   private void respond(Turn turn) {
     synchronized (this) {
       turn.worker = Thread.currentThread();
-      if (!canRespond(turn))
+      if (turn != processingInput && !canRespond(turn))
         return;
     }
     String streamId = "rodak:" + sessionId + ":" + turn.epoch;
@@ -683,11 +817,15 @@ public class RodakRealtimeVoiceWebSocket {
     long started = System.nanoTime();
     try {
       String text = runtime.transcribe(turn.provider, turn.asr, turn.pcm);
-      if (!stillCurrent(turn))
-        return;
+      boolean readyToRespond = handleRecognition(turn, text);
       if (text == null || text.isBlank()) {
-        LOG.info("Rodak voice ASR empty sessionId={} epoch={} pcmBytes={} elapsedMs={}",
-            sessionId, turn.epoch, turn.pcm.size(), elapsedMillis(started));
+        if (readyToRespond) {
+          LOG.info("Rodak voice ASR empty sessionId={} epoch={} pcmBytes={} elapsedMs={}",
+              sessionId, turn.epoch, turn.pcm.size(), elapsedMillis(started));
+        }
+        return;
+      }
+      if (!readyToRespond) {
         return;
       }
       if (text.length() > 4096)
@@ -736,7 +874,7 @@ public class RodakRealtimeVoiceWebSocket {
               sessionId, turn.epoch, emitted, turn.outputPackets, elapsedMillis(started));
           if (turn.playing)
             stopOutput(turn, emitted ? "complete" : "error");
-          else if (!emitted && !goodbye && !spoken.isBlank())
+          else if (!emitted && !goodbye && audio.hasSpeech())
             sendTurnError(turn, "tts-failed", "speech synthesis failed");
         }
       }
@@ -745,10 +883,11 @@ public class RodakRealtimeVoiceWebSocket {
     } catch (CancellationException ignored) {
       // The session or turn was superseded.
     } catch (Exception e) {
-      LOG.warn("Rodak voice stage failed sessionId={} epoch={} stage={} errorType={} elapsedMs={}",
-          sessionId, turn.epoch, stage, e.getClass().getSimpleName(), elapsedMillis(started));
       synchronized (this) {
         if (canRespond(turn)) {
+          LOG.warn(
+              "Rodak voice stage failed sessionId={} epoch={} stage={} errorType={} elapsedMs={}",
+              sessionId, turn.epoch, stage, e.getClass().getSimpleName(), elapsedMillis(started));
           try {
             if (turn.playing)
               stopOutput(turn, "error");
@@ -762,15 +901,22 @@ public class RodakRealtimeVoiceWebSocket {
     } finally {
       runtime.releaseReplyQueue(streamId);
       synchronized (this) {
+        if (processingInput == turn) {
+          discardProcessingInput();
+        }
         if (current == turn) {
           try {
             if (canRespond(turn)) {
               turn.work = null;
               if (goodbye) {
                 endSession("goodbye-intent");
-              } else if (turn.id != 0 && !turn.outputStarted && !turn.errorSent) {
-                sendError("voice-turn-no-reply", "voice turn produced no playable reply", false);
-                close(1000, "voice turn produced no reply");
+              } else if (awaitingAcceptedReply) {
+                if (turn.id == 0) {
+                  retryAfterEmptyInput();
+                } else {
+                  sendError("voice-turn-no-reply", "voice turn produced no playable reply", false);
+                  close(1000, "voice turn produced no reply");
+                }
               }
             }
           } catch (IOException e) {
@@ -792,11 +938,33 @@ public class RodakRealtimeVoiceWebSocket {
     turn.audio = new RodakReplyAudio(() -> prepareAudio(turn),
         (text, packets) -> runtime.synthesize(streamId, text, device.productId(),
             downlink.sampleRate(), downlink.frameDurationMs(), packets),
-        (text, packet) -> output(turn, text, packet, nextPacket));
+        (text, packet) -> output(turn, text, packet, nextPacket),
+        captionsEnabled ? (text, packet, count) -> output(turn, text, packet, nextPacket, count)
+            : null);
     return turn.audio;
   }
 
-  private void playAnnouncement(Turn turn, Track track, long announceSeq) {
+  private void playNotice(Turn turn, String body) {
+    String reason = "announce-failed";
+    try {
+      var audio = startReplyAudio(turn, "rodak-announce:" + sessionId);
+      audio.finish(body, body);
+      if (audio.await()) {
+        reason = "announce-finished";
+      }
+    } catch (CancellationException ignored) {
+      // Playback was cancelled when the connection ended.
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    } catch (Exception e) {
+      LOG.warn("Rodak notice playback failed sessionId={} errorType={}", sessionId,
+          e.getClass().getSimpleName());
+    } finally {
+      finishAnnouncement(turn, reason);
+    }
+  }
+
+  private void playMusic(Turn turn, Track track, long announceSeq) {
     String reason = "announce-failed";
     Process process = null;
     try {
@@ -842,19 +1010,22 @@ public class RodakRealtimeVoiceWebSocket {
       if (process != null) {
         process.destroyForcibly();
       }
-      synchronized (this) {
-        if (current == turn && !closed && runtime.registered(device, this)) {
-          turn.work = null;
-          try {
-            if (turn.playing) {
-              stopOutput(turn, "announce-finished".equals(reason) ? "complete" : "error");
-            }
-            endSession(reason);
-          } catch (IOException e) {
-            close(1011, "send failed");
-          }
-        }
+      finishAnnouncement(turn, reason);
+    }
+  }
+
+  private synchronized void finishAnnouncement(Turn turn, String reason) {
+    if (current != turn || closed || !runtime.registered(device, this)) {
+      return;
+    }
+    turn.work = null;
+    try {
+      if (turn.playing) {
+        stopOutput(turn, "announce-finished".equals(reason) ? "complete" : "error");
       }
+      endSession(reason);
+    } catch (IOException e) {
+      close(1011, "send failed");
     }
   }
 
@@ -872,6 +1043,11 @@ public class RodakRealtimeVoiceWebSocket {
   }
 
   private void output(Turn turn, String text, byte[] packet, long[] nextPacket) {
+    output(turn, text, packet, nextPacket, 0);
+  }
+
+  private void output(Turn turn, String text, byte[] packet, long[] nextPacket,
+      int captionFrames) {
     try {
       boolean prebuffering = !announceSession && turn.outputPackets < AudioUtils.PRE_BUFFER_COUNT;
       long scheduledAt = nextPacket[0];
@@ -884,15 +1060,25 @@ public class RodakRealtimeVoiceWebSocket {
         }
         if (!turn.playing) {
           playbackUplink.clear();
+          if (processingInput == null) {
+            resetServerVad();
+          }
           clearPendingProgressTask(turn);
           turn.pendingStage = null;
           clearDeadline(turn);
           String displayText = text.substring(0, Math.min(text.length(), MAX_OUTPUT_TEXT_LENGTH));
           send(Map.of("event", "output.start", "sessionId", sessionId,
               "playbackEpoch", turn.epoch, "text", displayText));
+          awaitingAcceptedReply = false;
           turn.outputStarted = true;
           lastOutputEpoch = turn.epoch;
           turn.playing = true;
+        }
+        if (captionFrames > 0) {
+          send(Map.of("event", "output.caption", "sessionId", sessionId,
+              "playbackEpoch", turn.epoch, "captionSeq", ++turn.captionSequence,
+              "firstAudioSeq", outputSequence + 1, "lastAudioSeq", outputSequence + captionFrames,
+              "text", text));
         }
         long sendStartedAt = System.nanoTime();
         socket.getBasicRemote()
@@ -963,6 +1149,25 @@ public class RodakRealtimeVoiceWebSocket {
     clearDeadline(turn);
     clearPendingProgressTask(turn);
     turn.pendingStage = null;
+    if (processingInput == null) {
+      deviceBoundary = 0;
+      resetServerVad();
+    }
+  }
+
+  private void discardProcessingInput() {
+    Turn turn = processingInput;
+    if (turn == null) {
+      return;
+    }
+    processingInput = null;
+    clearDeadline(turn);
+    if (turn.work != null && turn.worker != Thread.currentThread()) {
+      runtime.cancel(turn.work);
+    }
+    if (turn.asr != null) {
+      turn.asr.cancel();
+    }
     deviceBoundary = 0;
     resetServerVad();
   }
@@ -981,9 +1186,6 @@ public class RodakRealtimeVoiceWebSocket {
         return;
       if (!valid) {
         close(1008, "device authorization ended");
-      } else if (sessionId == null
-          && System.nanoTime() - lastActivity > TimeUnit.SECONDS.toNanos(10)) {
-        close(1002, "session.open timeout");
       } else if (announceSession && current != null
           && System.nanoTime() - lastActivity > TimeUnit.SECONDS.toNanos(20)) {
         close(1011, "announce stalled");
@@ -1048,6 +1250,7 @@ public class RodakRealtimeVoiceWebSocket {
     if (sessionId != null)
       error.put("sessionId", sessionId);
     send(error);
+    awaitingAcceptedReply = false;
   }
 
   private void protocolError() {
@@ -1064,6 +1267,10 @@ public class RodakRealtimeVoiceWebSocket {
     if (closed)
       return;
     closed = true;
+    if (openDeadline != null) {
+      openDeadline.cancel(false);
+    }
+    discardProcessingInput();
     playbackUplink.clear();
     try {
       cancelTurn(reason);
@@ -1112,13 +1319,15 @@ public class RodakRealtimeVoiceWebSocket {
     long lastAudioAt;
     long lastProgressAt;
     long progressSequence;
+    long captionSequence;
     TurnStage lastStage;
     TurnStage pendingStage;
     Process transcoder;
     boolean capturing = true;
     boolean playing;
     boolean outputStarted;
-    boolean errorSent;
+    boolean bargeIn;
+    String interruptionEvent;
     boolean serverEndPending;
     int outputPackets;
 

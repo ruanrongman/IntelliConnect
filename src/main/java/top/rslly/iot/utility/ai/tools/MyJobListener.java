@@ -46,6 +46,9 @@ public class MyJobListener implements JobListener {
 
   @Override
   public void jobWasExecuted(JobExecutionContext jobExecutionContext, JobExecutionException e) {
+    if (!RemindJob.class.equals(jobExecutionContext.getJobDetail().getJobClass())) {
+      return;
+    }
     // JobDataMap jobDataMap = jobExecutionContext.getJobDetail().getJobDataMap();
     Date now = new Date();
     var time = jobExecutionContext.getNextFireTime();

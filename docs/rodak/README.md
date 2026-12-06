@@ -6,7 +6,8 @@
 | --- | --- | --- |
 | 发现服务、绑定产品、领取或刷新设备凭据 | HTTPS | [设备绑定与鉴权](binding.md) |
 | 上报遥测、同步设备影子、执行命令和回执 | HTTPS、MQTT | [AIoT 数据协议](aiot.md) |
-| 唤醒、录音、回复、多轮交互和打断 | WSS，JSON 控制帧和 RAV1 音频帧 | [实时语音协议](voice.md) |
+| 唤醒、录音、回复字幕、多轮交互和打断 | WSS，JSON 控制帧和 RAV1 音频帧 | [实时语音协议](voice.md) |
+| 同步设备消息中心，标记已读、完成或推迟待办 | MQTT、HTTPS | [设备通知协议](notification.md) |
 | 服务端通过 MQTT 发出播放邀请，设备另建语音会话播放 | MQTT → WSS | [主动播报协议](announce.md) |
 
 设备首先通过 `/api/v1/aiot/devices/bootstrap` 读取 `rodak-aiot/1` 描述，绑定成功后取得设备 JWT。设备数据通过 HTTP 或 MQTT 交互，语音音频通过 `rodak-realtime-voice/v1` 的 WebSocket 传输。智控台使用用户 JWT 访问 `/api/v2/rodak`，负责选定产品、确认配对和管理设备。

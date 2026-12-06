@@ -21,7 +21,11 @@ package top.rslly.iot.utility;
 
 import org.quartz.*;
 import org.quartz.impl.StdSchedulerFactory;
+import java.time.Instant;
+import java.util.Date;
+import java.util.Set;
 import top.rslly.iot.utility.ai.tools.MyJobListener;
+import top.rslly.iot.utility.ai.tools.RodakTodoJob;
 
 public class QuartzManager {
   /**
@@ -39,6 +43,24 @@ public class QuartzManager {
 
   public static void init() {
     schedulerFactory = new StdSchedulerFactory();
+  }
+
+  public static void syncRodakTodo(int taskId, Long wakeAt) throws SchedulerException {
+    Scheduler scheduler = schedulerFactory.getScheduler();
+    var key = JobKey.jobKey(Integer.toString(taskId), "rodak-todo");
+    if (wakeAt == null) {
+      scheduler.deleteJob(key);
+      return;
+    }
+    var job = JobBuilder.newJob(RodakTodoJob.class).withIdentity(key).storeDurably()
+        .usingJobData("taskId", taskId).usingJobData("wakeAt", wakeAt.longValue()).build();
+    var trigger = TriggerBuilder.newTrigger().withIdentity(key.getName(), key.getGroup())
+        .forJob(job).startAt(Date.from(Instant.ofEpochSecond(wakeAt)))
+        .withSchedule(
+            SimpleScheduleBuilder.simpleSchedule().withMisfireHandlingInstructionFireNow())
+        .build();
+    scheduler.scheduleJob(job, Set.of(trigger), true);
+    scheduler.start();
   }
 
   public static void addJob(String jobName, String jobGroupName, String triggerName,

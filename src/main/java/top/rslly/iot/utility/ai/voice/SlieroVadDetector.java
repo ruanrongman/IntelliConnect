@@ -47,6 +47,7 @@ public class SlieroVadDetector {
   private int tempEnd;
   // Number of samples currently being processed
   private int currentSample;
+  private int consecutiveSpeechSamples;
   private boolean closed;
 
 
@@ -83,10 +84,15 @@ public class SlieroVadDetector {
     triggered = false;
     tempEnd = 0;
     currentSample = 0;
+    consecutiveSpeechSamples = 0;
   }
 
   // apply method for processing the audio array, returning possible speech start or end times
   public Map<String, Double> apply(byte[] data, boolean returnSeconds) {
+    return apply(data, returnSeconds, 0);
+  }
+
+  Map<String, Double> apply(byte[] data, boolean returnSeconds, int minSpeechDurationMs) {
     synchronized (this) {
       if (closed) {
         return Collections.emptyMap();
@@ -120,11 +126,18 @@ public class SlieroVadDetector {
         tempEnd = 0;
       }
 
-      // If the speech probability is greater than the threshold and not in the triggered state, set
-      // to triggered state and calculate the speech start time
-      if (speechProb >= startThreshold && !triggered) {
+      if (!triggered) {
+        consecutiveSpeechSamples = speechProb >= startThreshold
+            ? consecutiveSpeechSamples + windowSizeSamples
+            : 0;
+        if (consecutiveSpeechSamples == 0
+            || consecutiveSpeechSamples < samplingRate * minSpeechDurationMs / 1000) {
+          return Collections.emptyMap();
+        }
         triggered = true;
-        int speechStart = (int) (currentSample - speechPadSamples);
+        int speechStart =
+            (int) (currentSample - consecutiveSpeechSamples + windowSizeSamples - speechPadSamples);
+        consecutiveSpeechSamples = 0;
         speechStart = Math.max(speechStart, 0);
         Map<String, Double> result = new HashMap<>();
         if (returnSeconds) {
@@ -174,6 +187,7 @@ public class SlieroVadDetector {
   synchronized void confirmSpeechStarted() {
     triggered = true;
     tempEnd = 0;
+    consecutiveSpeechSamples = 0;
   }
 
   public void close() throws OrtException {

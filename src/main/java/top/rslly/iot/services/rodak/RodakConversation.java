@@ -20,8 +20,12 @@
 package top.rslly.iot.services.rodak;
 
 import top.rslly.iot.models.RodakDeviceEntity;
+import top.rslly.iot.models.ScheduleTaskMode;
+import top.rslly.iot.models.TimeScheduleEntity;
 
 public final class RodakConversation {
+  private static final String SCHEDULE_CHANNEL = "rodak:";
+
   private RodakConversation() {}
 
   public static String prefix(int productId) {
@@ -38,5 +42,31 @@ public final class RodakConversation {
 
   public static boolean belongsToProduct(String chatId, int productId) {
     return chatId != null && chatId.startsWith(prefix(productId));
+  }
+
+  public static String scheduleAppId(long bindingVersion) {
+    return SCHEDULE_CHANNEL + bindingVersion;
+  }
+
+  public static boolean isRodakSchedule(String appId) {
+    return appId != null && appId.startsWith(SCHEDULE_CHANNEL);
+  }
+
+  public static String reminderBody(String taskName) {
+    return taskName + "提醒时间到了！！！";
+  }
+
+  public static boolean isNativeTodo(TimeScheduleEntity schedule) {
+    return isRodakSchedule(schedule.getAppid())
+        && ScheduleTaskMode.stored(schedule.getExec()) == ScheduleTaskMode.TODO;
+  }
+
+  public static long scheduleBindingVersion(String appId) {
+    return Long.parseLong(appId.substring(SCHEDULE_CHANNEL.length()));
+  }
+
+  public static String scheduleChatId(String appId, String recipient, int productId) {
+    return isRodakSchedule(appId) ? chatId(productId, recipient, scheduleBindingVersion(appId))
+        : appId + recipient;
   }
 }

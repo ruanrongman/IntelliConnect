@@ -37,7 +37,7 @@
           v-model:value="formState.productId"
           :options="productOptions"
           :loading="productLoading"
-          placeholder="请选择已激活的产品"
+          placeholder="请选择产品"
           allow-clear
           show-search
           :filter-option="filterOption"
@@ -58,16 +58,24 @@
         </a-input>
       </a-form-item>
 
-      <a-form-item label="任务类型" name="exec">
-        <a-switch
-          v-model:checked="formState.exec"
-          checked-children="执行命令"
-          un-checked-children="仅提醒"
+      <a-form-item label="任务类型" name="taskMode">
+        <a-select v-model:value="formState.taskMode" :options="taskModeOptions" />
+      </a-form-item>
+
+      <a-form-item v-if="formState.taskMode === 'todo'" label="Rodak 设备" name="rodakDeviceId">
+        <a-select
+          v-model:value="formState.rodakDeviceId"
+          :options="deviceOptions"
+          :disabled="!formState.productId"
+          :loading="deviceLoading"
+          placeholder="留空则沿用现有提醒渠道"
+          not-found-content="当前产品没有可选的 Rodak 设备"
+          allow-clear
         />
       </a-form-item>
 
       <a-form-item
-        v-if="formState.exec"
+        v-if="formState.taskMode === 'execute'"
         label="执行命令"
         name="execCommand"
         :rules="[{ required: true, whitespace: true, message: '请输入执行命令' }]"
@@ -98,13 +106,15 @@
 </template>
 
 <script setup>
-import { reactive, ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { SettingOutlined } from '@ant-design/icons-vue'
 import { useRouter } from 'vue-router'
 import { postTimeSchedule } from '@/api/timeSchedule'
 import { getProduct } from '@/api/product'
+import { getRodakDevices } from '@/api/rodak'
 import CronEditor from './CronEditor.vue'
+import { taskModeOptions } from './taskMode'
 
 const router = useRouter()
 const emit = defineEmits(['refresh'])
@@ -115,12 +125,16 @@ const cronVisible = ref(false)
 const submitting = ref(false)
 const productLoading = ref(false)
 const productOptions = ref([])
+const deviceLoading = ref(false)
+const deviceOptions = ref([])
+let deviceRequest = 0
 
 const formState = reactive({
   taskName: '',
   cron: '',
   productId: null,
-  exec: false,
+  taskMode: 'remind',
+  rodakDeviceId: undefined,
   execCommand: '',
 })
 
@@ -129,7 +143,8 @@ const resetForm = () => {
     taskName: '',
     cron: '',
     productId: null,
-    exec: false,
+    taskMode: 'remind',
+    rodakDeviceId: undefined,
     execCommand: '',
   })
   formRef.value?.clearValidate()
@@ -148,6 +163,30 @@ const handleCancel = () => {
 
 const filterOption = (input, option) =>
   option.label.toLowerCase().includes(input.trim().toLowerCase())
+
+watch(
+  () => [visible.value, formState.productId, formState.taskMode],
+  async ([open, product, mode]) => {
+    const request = ++deviceRequest
+    formState.rodakDeviceId = undefined
+    deviceOptions.value = []
+    deviceLoading.value = false
+    if (!open || !product || mode !== 'todo') return
+    deviceLoading.value = true
+    try {
+      const { data } = await getRodakDevices(product)
+      if (request !== deviceRequest) return
+      if (!data.success) throw new Error(data.errorMsg || 'Rodak 设备列表加载失败')
+      deviceOptions.value = data.data
+        .filter((device) => device.status === 'ACTIVE')
+        .map((device) => ({ value: device.id, label: device.deviceKey || device.id }))
+    } catch (error) {
+      if (request === deviceRequest) message.error(error.message || 'Rodak 设备列表加载失败')
+    } finally {
+      if (request === deviceRequest) deviceLoading.value = false
+    }
+  }
+)
 
 const fetchProductList = async () => {
   productLoading.value = true
@@ -177,8 +216,9 @@ const handleSubmit = async () => {
     taskName: formState.taskName.trim(),
     cron: formState.cron.trim(),
     productId: Number(formState.productId),
-    exec: formState.exec,
-    execCommand: formState.exec ? formState.execCommand.trim() : '',
+    taskMode: formState.taskMode,
+    rodakDeviceId: formState.taskMode === 'todo' ? formState.rodakDeviceId : undefined,
+    execCommand: formState.taskMode === 'execute' ? formState.execCommand.trim() : '',
   }
 
   try {
