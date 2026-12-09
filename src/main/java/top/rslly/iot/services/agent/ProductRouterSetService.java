@@ -32,7 +32,9 @@ public interface ProductRouterSetService {
 
   JsonResult<?> getProductRouterSet(String token);
 
-  JsonResult<?> postProductRouterSet(ProductRouterSet productRouterSet);
+  JsonResult<?> postProductRouterSet(ProductRouterSet productRouterSet, boolean createOnly);
+
+  JsonResult<?> updateProductRouterSet(int id, ProductRouterSet productRouterSet);
 
   JsonResult<?> deleteProductRouterSet(int id);
 }

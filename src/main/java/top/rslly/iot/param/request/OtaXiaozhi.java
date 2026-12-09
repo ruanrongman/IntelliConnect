@@ -26,11 +26,12 @@ import jakarta.validation.constraints.Size;
 
 @Data
 public class OtaXiaozhi {
-  @NotBlank(message = "code 不能为空")
-  @Size(min = 1, max = 255, message = "code 长度必须在 1 到 255 之间")
+  @Size(max = 255, message = "code 长度不能超过 255")
   private String code;
   @NotBlank(message = "nickName 不能为空")
-  @Size(min = 1, max = 255, message = "code 长度必须在 1 到 255 之间")
+  @Size(max = 255, message = "nickName 长度不能超过 255")
   private String nickName;
+  @Size(max = 255, message = "mac 长度不能超过 255")
+  private String mac;
   private int productId;
 }

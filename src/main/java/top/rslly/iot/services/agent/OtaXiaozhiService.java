@@ -42,6 +42,10 @@ public interface OtaXiaozhiService {
 
   JsonResult<?> otaList(String token);
 
+  JsonResult<?> otaPage(String token, int pageNum, int pageSize, Integer productId);
+
+  JsonResult<?> otaStats(String token);
+
   JsonResult<?> bindDevice(OtaXiaozhi otaXiaozhi, String token);
 
   JsonResult<?> otaUpdate(int id, String nickName);

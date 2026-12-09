@@ -1,11 +1,12 @@
 <template>
   <div class="product-container">
-    <HeaderCard :device="homeData"/>
+    <HeaderCard :device="deviceStats" />
+    <a-alert v-if="statsError" :message="statsError" type="error" show-icon />
     <div class="product-content">
       <div class="action-bar">
-        <product />
+        <product @created="handleCreated" />
       </div>
-      <Mytable />
+      <Mytable ref="table" @unbound="refreshStats" />
     </div>
   </div>
 </template>
@@ -14,40 +15,52 @@
 import HeaderCard from './HeaderCard.vue'
 import product from './product.vue'
 import Mytable from './Mytable.vue'
-import { getConnectedNum } from '@/api/connectedNum'
-import { reactive, onUnmounted } from 'vue'
-let homeData = reactive({
-      num: 0,
-      connected: 0,
-      disconnected: 0
-    })
+import { onMounted, onUnmounted, ref } from 'vue'
+import { getXiaoZhiManagerStats } from '@/api/xiaoZhi'
 
-let intervalId = setInterval(  //设置定时器，1s更新一次
-	function(){
-    //option.series[0].data[0] = option.series[0].data[0]+5
-    //console.log(option)
-		//setOption(option)
-    getConnectedNum().then((res) => {
-          const { data ,errorCode} = res.data
-          if(errorCode==2001){
-           router.push('/login')
-          }else if(errorCode==200){
-            const {num,connectedNum,disconnectedNum} = data.data
-            homeData.num = num
-            homeData.connected = connectedNum
-            homeData.disconnected = disconnectedNum
-            console.log(num)
-          }
-         
-        })
-        .catch((err) => {
-          console.log(err)
-        })
-	},5000
-);
+const table = ref(null)
+const deviceStats = ref({ num: 0, connected: 0, disconnected: 0 })
+const statsError = ref('')
+let requestSequence = 0
+let requestPending = false
+let intervalId
+
+const refreshStats = async () => {
+  const requestId = ++requestSequence
+  requestPending = true
+  try {
+    const { data: result } = await getXiaoZhiManagerStats()
+    if (requestId !== requestSequence) return
+    if (result.errorCode !== 200) {
+      throw new Error(result.errorMsg || '加载小智设备统计失败')
+    }
+    const { total, connected, disconnected } = result.data
+    deviceStats.value = { num: total, connected, disconnected }
+    statsError.value = ''
+  } catch (error) {
+    if (requestId === requestSequence) {
+      statsError.value = error.message || '加载小智设备统计失败'
+    }
+  } finally {
+    if (requestId === requestSequence) requestPending = false
+  }
+}
+
+const handleCreated = () => {
+  table.value?.refresh()
+  refreshStats()
+}
+
+onMounted(() => {
+  refreshStats()
+  intervalId = setInterval(() => {
+    if (!requestPending) refreshStats()
+  }, 5000)
+})
+
 onUnmounted(() => {
   clearInterval(intervalId)
-  console.log(`the component is now unmounted.`)
+  requestSequence += 1
 })
 </script>
 

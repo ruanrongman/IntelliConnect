@@ -28,11 +28,8 @@ import top.rslly.iot.dao.UserProductBindRepository;
 import top.rslly.iot.dao.UserRepository;
 import top.rslly.iot.dao.WxProductBindRepository;
 import top.rslly.iot.dao.WxUserRepository;
-import top.rslly.iot.models.AgentStatus;
-import top.rslly.iot.models.CodingAgentType;
-import top.rslly.iot.models.CodingAgentDevice;
-import top.rslly.iot.models.CodingAgentSession;
-import top.rslly.iot.models.WxUserEntity;
+import top.rslly.iot.models.*;
+import top.rslly.iot.models.CodingAgentDeviceEntity;
 import top.rslly.iot.param.request.CodingAgentSessionParam;
 import top.rslly.iot.param.request.CodingAgentSessionUploadParam;
 import top.rslly.iot.param.response.CodingAgentSessionHardwareResponse;
@@ -112,9 +109,9 @@ public class CodingAgentSessionServiceImpl implements CodingAgentSessionService 
         return ResultTool.fail(ResultCode.COMMON_FAIL);
       }
       for (var s : wxBindProductResponseList) {
-        List<CodingAgentDevice> codingAgentDeviceList =
+        List<CodingAgentDeviceEntity> codingAgentDeviceEntityList =
             codingAgentDeviceRepository.findAllByProductId(s.getProductId());
-        for (var device : codingAgentDeviceList) {
+        for (var device : codingAgentDeviceEntityList) {
           result.addAll(codingAgentSessionRepository.findAllByAgentId(device.getId()));
         }
       }
@@ -130,9 +127,9 @@ public class CodingAgentSessionServiceImpl implements CodingAgentSessionService 
         return ResultTool.fail(ResultCode.COMMON_FAIL);
       }
       for (var s : userProductBindEntityList) {
-        List<CodingAgentDevice> codingAgentDeviceList =
+        List<CodingAgentDeviceEntity> codingAgentDeviceEntityList =
             codingAgentDeviceRepository.findAllByProductId(s.getProductId());
-        for (var device : codingAgentDeviceList) {
+        for (var device : codingAgentDeviceEntityList) {
           result.addAll(codingAgentSessionRepository.findAllByAgentId(device.getId()));
         }
       }
@@ -244,12 +241,12 @@ public class CodingAgentSessionServiceImpl implements CodingAgentSessionService 
   @Override
   public JsonResult<?> getCodingAgentSessionByDevice(int agentId, String pairCode) {
     String normalizedPairCode = pairCode.trim();
-    List<CodingAgentDevice> codingAgentDeviceList =
+    List<CodingAgentDeviceEntity> codingAgentDeviceEntityList =
         codingAgentDeviceRepository.findAllByIdAndPairCode(agentId, normalizedPairCode);
-    if (codingAgentDeviceList.isEmpty()) {
+    if (codingAgentDeviceEntityList.isEmpty()) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
-    CodingAgentDevice codingAgentDevice = codingAgentDeviceList.get(0);
+    CodingAgentDeviceEntity codingAgentDeviceEntity = codingAgentDeviceEntityList.get(0);
     List<CodingAgentSessionHardwareResponse> result = new ArrayList<>();
     for (CodingAgentSession codingAgentSession : codingAgentSessionRepository
         .findAllByAgentId(agentId)) {
@@ -257,7 +254,7 @@ public class CodingAgentSessionServiceImpl implements CodingAgentSessionService 
       response.setId(codingAgentSession.getId());
       response.setAgentId(codingAgentSession.getAgentId());
       response.setPairCode(normalizedPairCode);
-      response.setAgentType(CodingAgentType.normalize(codingAgentDevice.getAgentType()));
+      response.setAgentType(CodingAgentType.normalize(codingAgentDeviceEntity.getAgentType()));
       response.setSessionId(codingAgentSession.getSessionId());
       response.setCwd(codingAgentSession.getCwd());
       response.setFinalStatus(codingAgentSession.getFinalStatus());

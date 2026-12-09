@@ -4,7 +4,13 @@
   </div> -->
   <a-layout-sider :collapsed="collapsed" :trigger="null" collapsible class="scrollbar">
     <div class="logo"></div>
-    <a-menu v-model:selectedKeys="selectedKeys" theme="dark" mode="inline" @click="handleGoRouter">
+    <a-menu
+      v-model:openKeys="openKeys"
+      :selected-keys="[route.path]"
+      theme="dark"
+      mode="inline"
+      @click="handleGoRouter"
+    >
       <template v-for="item in menuList" :key="item.path">
         <template v-if="!item.children">
           <a-menu-item v-if="!item.meta.isHidden" :key="item.path">
@@ -58,9 +64,8 @@ const SubMenu = {
 <script setup>
 import { useStore } from 'vuex'
 import { useRouter, useRoute } from 'vue-router'
-import { ref } from '@vue/reactivity'
-import { watch } from '@vue/runtime-core'
-defineProps({
+import { ref, watch } from 'vue'
+const props = defineProps({
   collapsed: Boolean,
 })
 const store = useStore()
@@ -68,11 +73,16 @@ const router = useRouter()
 const route = useRoute()
 const menuList = store.state.auth.menuList
 
-let selectedKeys = ref([])
+const openKeys = ref([])
 watch(
-  () => route.path,
+  [() => route.matched, () => props.collapsed],
   () => {
-    selectedKeys.value = [route.path]
+    if (props.collapsed) return
+    const group = route.matched[1]
+    const hasSubmenu = menuList.some((item) => item.name === group?.name && item.children?.length)
+    if (hasSubmenu && !openKeys.value.includes(group.path)) {
+      openKeys.value = [...openKeys.value, group.path]
+    }
   },
   {
     immediate: true,

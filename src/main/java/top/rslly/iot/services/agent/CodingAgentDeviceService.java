@@ -19,23 +19,23 @@
  */
 package top.rslly.iot.services.agent;
 
-import top.rslly.iot.models.CodingAgentDevice;
+import top.rslly.iot.models.CodingAgentDeviceEntity;
 import top.rslly.iot.param.request.CodingAgentDeviceParam;
 import top.rslly.iot.utility.result.JsonResult;
 
 import java.util.List;
 
 public interface CodingAgentDeviceService {
-  List<CodingAgentDevice> findAll();
+  List<CodingAgentDeviceEntity> findAll();
 
-  List<CodingAgentDevice> findAllById(int id);
+  List<CodingAgentDeviceEntity> findAllById(int id);
 
-  List<CodingAgentDevice> findAllByProductId(int productId);
+  List<CodingAgentDeviceEntity> findAllByProductId(int productId);
 
-  List<CodingAgentDevice> findAllByProductIdAndPairCodeAndAgentType(int productId,
+  List<CodingAgentDeviceEntity> findAllByProductIdAndPairCodeAndAgentType(int productId,
       String pairCode, String agentType);
 
-  JsonResult<?> getCodingAgentDevice(String token);
+  JsonResult<?> getCodingAgentDevice(String token, int pageNum, int pageSize, Integer productId);
 
   JsonResult<?> postCodingAgentDevice(CodingAgentDeviceParam codingAgentDeviceParam);
 

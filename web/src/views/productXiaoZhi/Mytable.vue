@@ -1,15 +1,30 @@
 <template>
   <div class="table-container">
+    <a-select
+      v-model:value="selectedProductId"
+      aria-label="按产品筛选"
+      :options="productOptions"
+      placeholder="全部产品"
+      allow-clear
+      show-search
+      option-filter-prop="label"
+      class="product-filter"
+      @change="handleProductChange"
+    />
+    <a-alert v-if="loadError" :message="loadError" type="error" show-icon />
     <a-table
+      row-key="id"
       :columns="columns"
       :data-source="dataSource"
       :pagination="pagination"
+      :loading="loading"
       class="custom-table"
+      @change="handlePageChange"
     >
       <template #status="{ record }">
         <a-tag
           :key="record.status"
-          :color="record.status === 'disconnected' ? 'error' : 'success'"
+          :color="record.status === 'connected' ? 'success' : 'error'"
           class="status-tag"
         >
           {{ record.status === 'connected' ? '在线' : '离线' }}
@@ -53,15 +68,19 @@
 <script setup>
 import { ref, onMounted, onUnmounted, reactive } from 'vue';
 import { message , Modal } from 'ant-design-vue'
-import { getXiaoZhiManager,deleteXiaoZhiManager, putXiaoZhiManager} from '@/api/xiaoZhi';
+import { getXiaoZhiManagerPage, deleteXiaoZhiManager, putXiaoZhiManager } from '@/api/xiaoZhi'
+import { getProduct } from '@/api/product'
 import { useRouter } from 'vue-router'
 import { DeleteOutlined, EditOutlined } from '@ant-design/icons-vue'
 
 const router = useRouter()
+const emit = defineEmits(['unbound'])
 
-const pagination = {
-  pageSize: 5,
-};
+const pagination = reactive({ current: 1, pageSize: 5, total: 0, showSizeChanger: false })
+const selectedProductId = ref()
+const productOptions = ref([])
+const loading = ref(false)
+const loadError = ref('')
 
 const dataSource = ref([]);
 const editVisible = ref(false);
@@ -71,6 +90,12 @@ const editForm = reactive({
 });
 
 const columns = [
+  {
+    title: '产品名称',
+    dataIndex: 'productName',
+    key: 'productName',
+    customRender: ({ text }) => text || '—',
+  },
   {
     title: '产品id',
     dataIndex: 'productId',
@@ -115,45 +140,86 @@ const columns = [
   },
 ];
 
-let intervalId;
+let intervalId
+let requestSequence = 0
+let requestPending = false
 
 onMounted(() => {
-  fetchProduct();
-  intervalId = setInterval(fetchProduct, 1000); // 每 60 秒钟刷新一次数据
-});
+  loadProductOptions()
+  refresh()
+  intervalId = setInterval(() => {
+    if (!requestPending) refresh(true)
+  }, 5000)
+})
 
 onUnmounted(() => {
-  clearInterval(intervalId);
-});
+  clearInterval(intervalId)
+  requestSequence += 1
+})
 
-const fetchProduct = () => {
-  getXiaoZhiManager()
-    .then((res) => {
-      const { data, errorCode } = res.data;
-      if(errorCode==2001){
-        router.push('/login')
-      }
-      if(errorCode==200&& data && Array.isArray(data)){
-        dataSource.value = data.map((item, index) => ({
-          key: index,
-          id: item.id,
-          productId: item.productId,
-          deviceId: item.deviceId,
-          nickName: item.nickName,
-          boardType: item.boardType,
-          boardName: item.boardName,
-          userName: item.userName,
-          status: item.status
-        }));
-      } else {
-        // 当没有数据时，设置为空数组
-        dataSource.value = [];
-      }
+const loadProductOptions = async () => {
+  try {
+    const { data: result } = await getProduct()
+    if (result.errorCode === 200) {
+      productOptions.value = result.data.map(({ id, productName }) => ({
+        value: id,
+        label: productName || String(id),
+      }))
+    }
+  } catch (error) {
+    message.error(error.message || '加载产品失败')
+  }
+}
+
+const refresh = async (background = false) => {
+  const requestId = ++requestSequence
+  requestPending = true
+  if (!background) loading.value = true
+  try {
+    const { data: result } = await getXiaoZhiManagerPage({
+      pageNum: pagination.current,
+      pageSize: pagination.pageSize,
+      productId: selectedProductId.value,
     })
-    .catch((err) => {
-      console.log(err);
-    });
-};
+    if (requestId !== requestSequence) return
+    if (result.errorCode !== 200) {
+      throw new Error(result.errorMsg || '加载小智设备失败')
+    }
+    const { data } = result
+    const page = data.page ?? data
+    pagination.total = page.totalElements
+    const lastPage = Math.max(1, page.totalPages)
+    if (pagination.current > lastPage) {
+      pagination.current = lastPage
+      return await refresh()
+    }
+    dataSource.value = data.content
+    loadError.value = ''
+  } catch (error) {
+    if (requestId === requestSequence) {
+      loadError.value = error.message || '加载小智设备失败'
+    }
+  } finally {
+    if (requestId === requestSequence) {
+      requestPending = false
+      loading.value = false
+    }
+  }
+}
+
+const handleProductChange = () => {
+  pagination.total = 0
+  handlePageChange({ current: 1 })
+}
+
+const handlePageChange = ({ current }) => {
+  pagination.current = current
+  dataSource.value = []
+  loadError.value = ''
+  refresh()
+}
+
+defineExpose({ refresh })
 
 const handleEdit = (record) => {
   editForm.id = record.id;
@@ -175,7 +241,7 @@ const handleEditOk = () => {
     if(errorCode==200){
       message.success("修改成功");
       editVisible.value = false;
-      fetchProduct();
+      refresh()
     } else if(errorCode==2001){
       router.push('/login')
     } else {
@@ -207,6 +273,8 @@ const handleDelete = (record) => {
         const { data, errorCode } = res.data;
         if(errorCode==200){
           message.success("解绑成功")
+          refresh()
+          emit('unbound')
         }else if(errorCode==2001){
           router.push('/login')
         }
@@ -221,6 +289,12 @@ const handleDelete = (record) => {
 
 <style lang="scss" scoped>
 .table-container {
+  .product-filter {
+    width: 220px;
+    max-width: 100%;
+    margin-bottom: 16px;
+  }
+
   .custom-table {
     :deep(.ant-table) {
       border-radius: 12px;

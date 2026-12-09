@@ -14,6 +14,37 @@
       class="custom-table"    
       @change="handleTableChange"
     >    
+      <template #headerCell="{ column }">
+        <template v-if="column.key === 'secret'">
+          {{ column.title }}
+          <a-tooltip title="复制密钥后，可用于微信服务号绑定产品。" :trigger="['hover', 'focus']">
+            <span class="secret-help" tabindex="0" aria-label="产品密钥用途">
+              <QuestionCircleOutlined />
+            </span>
+          </a-tooltip>
+        </template>
+      </template>
+      <template #secret="{ text, record }">
+        <a-space v-if="text" :size="4" wrap>
+          <span v-if="visibleSecretId === record.id" class="secret-value">{{ text }}</span>
+          <span v-else aria-label="密钥已隐藏">••••••••</span>
+          <a-button type="link" aria-label="复制密钥" @click="copyToClipboard(text)">
+            <template #icon><CopyOutlined /></template>
+            复制
+          </a-button>
+          <a-button
+            type="link"
+            :aria-label="visibleSecretId === record.id ? '隐藏密钥' : '显示密钥'"
+            @click="visibleSecretId = visibleSecretId === record.id ? null : record.id"
+          >
+            <template #icon>
+              <EyeOutlined v-if="visibleSecretId === record.id" />
+              <EyeInvisibleOutlined v-else />
+            </template>
+          </a-button>
+        </a-space>
+        <span v-else>—</span>
+      </template>
       <template #action="{ record }">    
         <a-space>
           <a-button
@@ -543,7 +574,17 @@ import { getProductToolsBan, postProductToolsBan, deleteProductToolsBan } from '
 import { getUserConfigByName, updateUserConfig } from '@/api/userConfig'
 import { getLongMemoryByProductId, fastInitLongMemory } from '@/api/agentLongMemory'
 import { useRouter } from 'vue-router'    
-import { DeleteOutlined, LinkOutlined, CopyOutlined, ReloadOutlined, SettingOutlined, ControlOutlined, QuestionCircleOutlined } from '@ant-design/icons-vue'
+import {
+  ControlOutlined,
+  CopyOutlined,
+  DeleteOutlined,
+  EyeInvisibleOutlined,
+  EyeOutlined,
+  LinkOutlined,
+  QuestionCircleOutlined,
+  ReloadOutlined,
+  SettingOutlined,
+} from '@ant-design/icons-vue'
     
     
 const router = useRouter()    
@@ -836,7 +877,8 @@ const pagination = ref({
 })
     
     
-const dataSource = ref([]);    
+const dataSource = ref([]);
+const visibleSecretId = ref(null)
     
     
 const columns = [    
@@ -852,8 +894,9 @@ const columns = [
   },    
   {    
     title: '密钥',    
-    dataIndex: 'key',    
-    key: 'key',    
+    dataIndex: 'secret',
+    key: 'secret',
+    slots: { customRender: 'secret' },
   },    
   {    
     title: '注册状态',    
@@ -923,7 +966,7 @@ const fetchProduct = (options = {}) => {
         dataSource.value = productList.map((item, index) => ({
           id: item.id,    
           name: item.productName,    
-          key: item.keyvalue,    
+          secret: item.keyvalue,
           register: item.register,    
           mqttUser: item.mqttUser
         }));
@@ -1105,6 +1148,7 @@ const handleTableFocusIn = (event) => {
 }
 
 const handleTableChange = (paginationInfo) => {
+  visibleSecretId.value = null
   const pageSizeChanged = paginationInfo.pageSize !== pagination.value.pageSize
   pagination.value = {
     ...pagination.value,
@@ -1630,19 +1674,27 @@ const copyToClipboard = async (text) => {
   try {  
     await navigator.clipboard.writeText(text)  
     message.success('内容已复制到剪贴板')  
-  } catch (error) {  
-    // 降级处理  
-    const textArea = document.createElement('textarea')  
-    textArea.value = text  
-    document.body.appendChild(textArea)  
-    textArea.select()  
-    try {  
-      document.execCommand('copy')  
-      message.success('内容已复制到剪贴板')  
-    } catch (err) {  
-      message.error('复制失败，请手动复制')  
-    }  
-    document.body.removeChild(textArea)  
+  } catch {
+    const activeElement = document.activeElement
+    const textArea = document.createElement('textarea')
+    textArea.value = text
+    textArea.readOnly = true
+    textArea.style.position = 'fixed'
+    textArea.style.opacity = '0'
+    document.body.appendChild(textArea)
+    try {
+      textArea.select()
+      if (!document.execCommand('copy')) {
+        message.error('复制失败，请重试')
+        return
+      }
+      message.success('内容已复制到剪贴板')
+    } catch {
+      message.error('复制失败，请重试')
+    } finally {
+      textArea.remove()
+      activeElement?.focus({ preventScroll: true })
+    }
   }  
 }  
     
@@ -1671,6 +1723,18 @@ const handleDelete = (record) => {
     
     
 <style lang="scss" scoped>    
+.secret-help {
+  display: inline-block;
+  margin-left: 4px;
+  color: #8c8c8c;
+  cursor: help;
+}
+
+.secret-value {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .mcp-compatibility-setting {
   display: flex;
   align-items: center;

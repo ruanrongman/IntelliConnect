@@ -62,7 +62,9 @@ public enum ResultCode {
   DEVICE_TIMEOUT(3004, "设备响应超时"),
   ENTITY_EXIST(3005, "保存实体已经存在"),
   YOUTH_HARMFUL(3006, "青少年危害"),
-  ROLE_REVIEW_REJECTED(3007, "角色审核未通过");
+  ROLE_REVIEW_REJECTED(3007, "角色审核未通过"),
+  MAC_FORMAT_ERROR(3008, "mac 地址格式错误"),
+  PRODUCT_NAME_EXIST(3009, "产品名已存在");
 
   private Integer code;
   private String message;

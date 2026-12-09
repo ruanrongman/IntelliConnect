@@ -50,6 +50,12 @@ const chart = {
 }
 const product ={
   productPage: 'productPage',
+  deviceIntegration: 'Device Integration',
+  ota: 'OTA Updates',
+  agentManagement: 'Agents & Conversations',
+  knowledgeAndTools: 'Knowledge & Tools',
+  modelAndVoice: 'Models & Voice',
+  codingAgent: 'Coding Agents',
   productXiaoZhi:'productXiaoZhi',
   rodakDeviceBinding: 'Rodak Device Binding',
   aiChat:'Agent Workbench',

@@ -20,6 +20,10 @@
 package top.rslly.iot.services.agent;
 
 import jakarta.annotation.Resource;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import top.rslly.iot.dao.CodingAgentDeviceRepository;
@@ -29,17 +33,17 @@ import top.rslly.iot.dao.UserProductBindRepository;
 import top.rslly.iot.dao.UserRepository;
 import top.rslly.iot.dao.WxProductBindRepository;
 import top.rslly.iot.dao.WxUserRepository;
-import top.rslly.iot.models.CodingAgentType;
-import top.rslly.iot.models.CodingAgentDevice;
-import top.rslly.iot.models.WxUserEntity;
+import top.rslly.iot.models.*;
 import top.rslly.iot.param.request.CodingAgentDeviceParam;
+import top.rslly.iot.param.response.CodingAgentDeviceResponse;
 import top.rslly.iot.utility.JwtTokenUtil;
 import top.rslly.iot.utility.result.JsonResult;
 import top.rslly.iot.utility.result.ResultCode;
 import top.rslly.iot.utility.result.ResultTool;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 public class CodingAgentDeviceServiceImpl implements CodingAgentDeviceService {
@@ -65,33 +69,35 @@ public class CodingAgentDeviceServiceImpl implements CodingAgentDeviceService {
   private UserRepository userRepository;
 
   @Override
-  public List<CodingAgentDevice> findAll() {
+  public List<CodingAgentDeviceEntity> findAll() {
     return codingAgentDeviceRepository.findAll();
   }
 
   @Override
-  public List<CodingAgentDevice> findAllById(int id) {
+  public List<CodingAgentDeviceEntity> findAllById(int id) {
     return codingAgentDeviceRepository.findAllById(id);
   }
 
   @Override
-  public List<CodingAgentDevice> findAllByProductId(int productId) {
+  public List<CodingAgentDeviceEntity> findAllByProductId(int productId) {
     return codingAgentDeviceRepository.findAllByProductId(productId);
   }
 
   @Override
-  public List<CodingAgentDevice> findAllByProductIdAndPairCodeAndAgentType(int productId,
+  public List<CodingAgentDeviceEntity> findAllByProductIdAndPairCodeAndAgentType(int productId,
       String pairCode, String agentType) {
     return codingAgentDeviceRepository.findAllByProductIdAndPairCodeAndAgentType(productId,
         pairCode, agentType);
   }
 
   @Override
-  public JsonResult<?> getCodingAgentDevice(String token) {
+  public JsonResult<?> getCodingAgentDevice(String token, int pageNum, int pageSize,
+      Integer productId) {
     String tokenDeal = token.replace(JwtTokenUtil.TOKEN_PREFIX, "");
     String role = JwtTokenUtil.getUserRole(tokenDeal);
     String username = JwtTokenUtil.getUsername(tokenDeal);
-    List<CodingAgentDevice> result;
+    Pageable pageable = PageRequest.of(pageNum - 1, pageSize, Sort.by(Sort.Direction.ASC, "id"));
+    Page<CodingAgentDeviceEntity> devicePage;
     if (role.equals("ROLE_" + "wx_user")) {
       if (wxUserRepository.findAllByName(username).isEmpty()) {
         return ResultTool.fail(ResultCode.COMMON_FAIL);
@@ -99,36 +105,57 @@ public class CodingAgentDeviceServiceImpl implements CodingAgentDeviceService {
       List<WxUserEntity> wxUserEntityList = wxUserRepository.findAllByName(username);
       String appid = wxUserEntityList.get(0).getAppid();
       String openid = wxUserEntityList.get(0).getOpenid();
-      result = new ArrayList<>();
-      var wxBindProductResponseList =
-          wxProductBindRepository.findAllByAppidAndOpenid(appid, openid);
-      if (wxBindProductResponseList.isEmpty()) {
-        return ResultTool.fail(ResultCode.COMMON_FAIL);
+      List<Integer> productIdList = wxProductBindRepository.findAllByAppidAndOpenid(appid, openid)
+          .stream()
+          .map(WxProductBindEntity::getProductId)
+          .distinct()
+          .toList();
+      if (productId != null) {
+        productIdList = productIdList.contains(productId) ? List.of(productId) : List.of();
       }
-      for (var s : wxBindProductResponseList) {
-        result.addAll(codingAgentDeviceRepository.findAllByProductId(s.getProductId()));
-      }
+      devicePage = productIdList.isEmpty() ? Page.empty(pageable)
+          : codingAgentDeviceRepository.findAllByProductIdIn(productIdList, pageable);
     } else if (!role.equals("[ROLE_admin]")) {
       var userList = userRepository.findAllByUsername(username);
       if (userList.isEmpty()) {
         return ResultTool.fail(ResultCode.COMMON_FAIL);
       }
       int userId = userList.get(0).getId();
-      result = new ArrayList<>();
-      var userProductBindEntityList = userProductBindRepository.findAllByUserId(userId);
-      if (userProductBindEntityList.isEmpty()) {
-        return ResultTool.fail(ResultCode.COMMON_FAIL);
+      List<Integer> productIdList = userProductBindRepository.findAllByUserId(userId)
+          .stream()
+          .map(UserProductBindEntity::getProductId)
+          .distinct()
+          .toList();
+      if (productId != null) {
+        productIdList = productIdList.contains(productId) ? List.of(productId) : List.of();
       }
-      for (var s : userProductBindEntityList) {
-        result.addAll(codingAgentDeviceRepository.findAllByProductId(s.getProductId()));
-      }
+      devicePage = productIdList.isEmpty() ? Page.empty(pageable)
+          : codingAgentDeviceRepository.findAllByProductIdIn(productIdList, pageable);
+    } else if (productId == null) {
+      devicePage = codingAgentDeviceRepository.findAll(pageable);
     } else {
-      result = codingAgentDeviceRepository.findAll();
+      if (productRepository.findAllById(productId).isEmpty()) {
+        return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
+      }
+      devicePage = codingAgentDeviceRepository.findAllByProductIdIn(List.of(productId), pageable);
     }
-    if (result.isEmpty()) {
-      return ResultTool.fail(ResultCode.COMMON_FAIL);
-    } else
-      return ResultTool.success(result);
+    return ResultTool.success(toResponsePage(devicePage));
+  }
+
+  private Page<CodingAgentDeviceResponse> toResponsePage(Page<CodingAgentDeviceEntity> devicePage) {
+    List<Integer> productIdList = devicePage.stream()
+        .map(CodingAgentDeviceEntity::getProductId)
+        .distinct()
+        .toList();
+    Map<Integer, String> productIdMap = productIdList.isEmpty() ? Map.of()
+        : productRepository.findAllByIdIn(productIdList).stream()
+            .collect(Collectors.toMap(ProductEntity::getId, ProductEntity::getProductName));
+    return devicePage.map(device -> new CodingAgentDeviceResponse(
+        device.getId(),
+        device.getPairCode(),
+        device.getAgentType(),
+        productIdMap.get(device.getProductId()),
+        device.getProductId()));
   }
 
   @Override
@@ -148,11 +175,11 @@ public class CodingAgentDeviceServiceImpl implements CodingAgentDeviceService {
         codingAgentDeviceParam.getProductId(), pairCode, agentType).isEmpty()) {
       return ResultTool.fail(ResultCode.COMMON_FAIL);
     }
-    CodingAgentDevice codingAgentDevice = new CodingAgentDevice();
-    codingAgentDevice.setPairCode(pairCode);
-    codingAgentDevice.setAgentType(agentType);
-    codingAgentDevice.setProductId(codingAgentDeviceParam.getProductId());
-    CodingAgentDevice result = codingAgentDeviceRepository.save(codingAgentDevice);
+    CodingAgentDeviceEntity codingAgentDeviceEntity = new CodingAgentDeviceEntity();
+    codingAgentDeviceEntity.setPairCode(pairCode);
+    codingAgentDeviceEntity.setAgentType(agentType);
+    codingAgentDeviceEntity.setProductId(codingAgentDeviceParam.getProductId());
+    CodingAgentDeviceEntity result = codingAgentDeviceRepository.save(codingAgentDeviceEntity);
     return ResultTool.success(result);
   }
 
@@ -162,12 +189,12 @@ public class CodingAgentDeviceServiceImpl implements CodingAgentDeviceService {
     if (codingAgentDeviceParam.getId() == null) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
-    List<CodingAgentDevice> codingAgentDeviceList =
+    List<CodingAgentDeviceEntity> codingAgentDeviceEntityList =
         codingAgentDeviceRepository.findAllById(codingAgentDeviceParam.getId());
-    if (codingAgentDeviceList.isEmpty()) {
+    if (codingAgentDeviceEntityList.isEmpty()) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
-    CodingAgentDevice codingAgentDevice = codingAgentDeviceList.get(0);
+    CodingAgentDeviceEntity codingAgentDeviceEntity = codingAgentDeviceEntityList.get(0);
     if (productRepository.findAllById(codingAgentDeviceParam.getProductId()).isEmpty()) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
@@ -178,32 +205,33 @@ public class CodingAgentDeviceServiceImpl implements CodingAgentDeviceService {
     } catch (IllegalArgumentException e) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
-    List<CodingAgentDevice> duplicateList =
+    List<CodingAgentDeviceEntity> duplicateList =
         codingAgentDeviceRepository.findAllByProductIdAndPairCodeAndAgentType(
             codingAgentDeviceParam.getProductId(), pairCode, agentType);
-    for (CodingAgentDevice duplicate : duplicateList) {
+    for (CodingAgentDeviceEntity duplicate : duplicateList) {
       if (!duplicate.getId().equals(codingAgentDeviceParam.getId())) {
         return ResultTool.fail(ResultCode.COMMON_FAIL);
       }
     }
-    codingAgentDevice.setPairCode(pairCode);
-    codingAgentDevice.setAgentType(agentType);
-    codingAgentDevice.setProductId(codingAgentDeviceParam.getProductId());
-    CodingAgentDevice result = codingAgentDeviceRepository.save(codingAgentDevice);
+    codingAgentDeviceEntity.setPairCode(pairCode);
+    codingAgentDeviceEntity.setAgentType(agentType);
+    codingAgentDeviceEntity.setProductId(codingAgentDeviceParam.getProductId());
+    CodingAgentDeviceEntity result = codingAgentDeviceRepository.save(codingAgentDeviceEntity);
     return ResultTool.success(result);
   }
 
   @Override
   @Transactional(rollbackFor = Exception.class)
   public JsonResult<?> deleteCodingAgentDevice(int id) {
-    List<CodingAgentDevice> codingAgentDeviceList = codingAgentDeviceRepository.findAllById(id);
-    if (codingAgentDeviceList.isEmpty()) {
+    List<CodingAgentDeviceEntity> codingAgentDeviceEntityList =
+        codingAgentDeviceRepository.findAllById(id);
+    if (codingAgentDeviceEntityList.isEmpty()) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
     if (!codingAgentSessionRepository.findAllByAgentId(id).isEmpty()) {
       return ResultTool.fail(ResultCode.HAS_DEPENDENCIES);
     }
-    List<CodingAgentDevice> result = codingAgentDeviceRepository.deleteAllById(id);
+    List<CodingAgentDeviceEntity> result = codingAgentDeviceRepository.deleteAllById(id);
     return ResultTool.success(result);
   }
 }

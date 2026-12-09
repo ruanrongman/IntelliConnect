@@ -19,25 +19,31 @@
  */
 package top.rslly.iot.dao;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.transaction.annotation.Transactional;
-import top.rslly.iot.models.CodingAgentDevice;
+import top.rslly.iot.models.CodingAgentDeviceEntity;
 
 import java.util.List;
 
-public interface CodingAgentDeviceRepository extends JpaRepository<CodingAgentDevice, Long> {
-  List<CodingAgentDevice> findAllById(Integer id);
+public interface CodingAgentDeviceRepository extends JpaRepository<CodingAgentDeviceEntity, Long> {
+  List<CodingAgentDeviceEntity> findAllById(Integer id);
 
-  List<CodingAgentDevice> findAllByIdAndPairCode(Integer id, String pairCode);
+  Page<CodingAgentDeviceEntity> findAll(Pageable pageable);
 
-  List<CodingAgentDevice> findAllByProductId(Integer productId);
+  List<CodingAgentDeviceEntity> findAllByIdAndPairCode(Integer id, String pairCode);
 
-  List<CodingAgentDevice> findAllByProductIdAndPairCodeAndAgentType(Integer productId,
+  Page<CodingAgentDeviceEntity> findAllByProductIdIn(List<Integer> productIds, Pageable pageable);
+
+  List<CodingAgentDeviceEntity> findAllByProductId(Integer productId);
+
+  List<CodingAgentDeviceEntity> findAllByProductIdAndPairCodeAndAgentType(Integer productId,
       String pairCode, String agentType);
 
   @Transactional
-  List<CodingAgentDevice> deleteAllById(Integer id);
+  List<CodingAgentDeviceEntity> deleteAllById(Integer id);
 
   @Transactional
-  List<CodingAgentDevice> deleteAllByProductId(Integer productId);
+  List<CodingAgentDeviceEntity> deleteAllByProductId(Integer productId);
 }

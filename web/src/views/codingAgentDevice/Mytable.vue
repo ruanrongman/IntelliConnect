@@ -1,6 +1,25 @@
 <template>
   <div class="table-container">
-    <a-table :columns="columns" :data-source="dataSource" :pagination="pagination">
+    <a-select
+      v-model:value="selectedProductId"
+      aria-label="按产品筛选"
+      :options="productOptions"
+      placeholder="全部产品"
+      allow-clear
+      show-search
+      option-filter-prop="label"
+      style="width: 220px; max-width: 100%; margin-bottom: 16px"
+      @change="handleProductChange"
+    />
+    <a-alert v-if="loadError" :message="loadError" type="error" show-icon />
+    <a-table
+      row-key="id"
+      :columns="columns"
+      :data-source="dataSource"
+      :pagination="pagination"
+      :loading="loading"
+      @change="handlePageChange"
+    >
       <template #action="{ record }">
         <a-space>
           <a-button type="link" @click="handleEdit(record)">
@@ -59,9 +78,12 @@ import { getCodingAgentDevice, putCodingAgentDevice, deleteCodingAgentDevice } f
 import { getProduct } from '@/api/product'
 
 const router = useRouter()
-const pagination = { pageSize: 5 }
+const pagination = reactive({ current: 1, pageSize: 5, total: 0, showSizeChanger: false })
 const dataSource = ref([])
 const productOptions = ref([])
+const selectedProductId = ref()
+const loading = ref(false)
+const loadError = ref('')
 const agentTypeOptions = [
   { value: 'CODEX', label: 'CODEX' },
   { value: 'CLAUDE_CODE', label: 'CLAUDE_CODE' },
@@ -78,6 +100,7 @@ const editForm = reactive({
 const columns = [
   { title: 'ID', dataIndex: 'id', key: 'id' },
   { title: '产品ID', dataIndex: 'productId', key: 'productId' },
+  { title: '产品名称', dataIndex: 'productName', key: 'productName' },
   { title: 'pairCode', dataIndex: 'pairCode', key: 'pairCode' },
   { title: 'agentType', dataIndex: 'agentType', key: 'agentType' },
   { title: '操作', key: 'action', slots: { customRender: 'action' } },
@@ -101,45 +124,73 @@ const fetchProduct = () => {
     })
 }
 
-const fetchCodingAgentDevice = () => {
-  getCodingAgentDevice()
-    .then((res) => {
-      const { data, errorCode } = res.data
-      if (errorCode === 2001) {
-        router.push('/login')
-        return
-      }
-      if (errorCode === 200 && Array.isArray(data)) {
-        dataSource.value = data.map((item, index) => ({
-          key: index,
-          id: item.id,
-          productId: item.productId,
-          pairCode: item.pairCode,
-          agentType: item.agentType,
-          agentId: item.agentId ?? item.id,
-          sessionId: item.sessionId,
-          cwd: item.cwd,
-          finalStatus: item.finalStatus,
-          lastUpdate: item.lastUpdate,
-        }))
-      } else {
-        dataSource.value = []
-      }
+let requestSequence = 0
+let requestPending = false
+
+const fetchCodingAgentDevice = async (background = false) => {
+  const requestId = ++requestSequence
+  requestPending = true
+  if (!background) loading.value = true
+  try {
+    const { data: result } = await getCodingAgentDevice({
+      pageNum: pagination.current,
+      pageSize: pagination.pageSize,
+      productId: selectedProductId.value,
     })
-    .catch((err) => {
-      console.log(err)
-    })
+    if (requestId !== requestSequence) return
+    if (result.errorCode !== 200) {
+      throw new Error(result.errorMsg || '加载编码代理设备失败')
+    }
+    const { data } = result
+    const page = data.page ?? data
+    pagination.total = page.totalElements
+    const lastPage = Math.max(1, page.totalPages)
+    if (pagination.current > lastPage) {
+      pagination.current = lastPage
+      return await fetchCodingAgentDevice()
+    }
+    dataSource.value = data.content
+    loadError.value = ''
+  } catch (error) {
+    if (requestId === requestSequence) {
+      loadError.value = error.message || '加载编码代理设备失败'
+    }
+  } finally {
+    if (requestId === requestSequence) {
+      requestPending = false
+      loading.value = false
+    }
+  }
+}
+
+const handleProductChange = () => {
+  pagination.current = 1
+  pagination.total = 0
+  dataSource.value = []
+  loadError.value = ''
+  fetchCodingAgentDevice()
+}
+
+const handlePageChange = ({ current }) => {
+  pagination.current = current
+  dataSource.value = []
+  loadError.value = ''
+  fetchCodingAgentDevice()
 }
 
 let intervalId
 
 onMounted(() => {
+  fetchProduct()
   fetchCodingAgentDevice()
-  intervalId = setInterval(fetchCodingAgentDevice, 5000)
+  intervalId = setInterval(() => {
+    if (!requestPending) fetchCodingAgentDevice(true)
+  }, 5000)
 })
 
 onUnmounted(() => {
   clearInterval(intervalId)
+  requestSequence += 1
 })
 
 const handleEdit = (record) => {

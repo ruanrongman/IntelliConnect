@@ -54,6 +54,7 @@ class CosyVoiceRoutingTest {
   void setUp() {
     originalParam = ReflectionTestUtils.getField(Text2audio.class, "param");
     service = new Text2audio();
+    service.setDashscopeMaxConcurrent(1);
     service.setApiKey("test-key-not-used-for-network");
   }
 

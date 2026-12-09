@@ -1,6 +1,6 @@
 ---
 name: intelliconnect-service-style
-description: Create or update IntelliConnect Spring Boot service/serviceimpl code in this repository style. Use when adding backend services, service implementations, request DTOs, repository methods, CRUD methods, token-filtered get methods, SafetyService-bound permission boundaries, duplicate checks, dependency checks before delete, or Java compile verification for IntelliConnect. Also use when deciding whether a delete should fail on dependencies or cascade-delete related tables.
+description: Create or update IntelliConnect Spring Boot service/serviceimpl code in this repository style. Use when adding backend services, service implementations, request and response DTOs, repository methods, CRUD methods, token-filtered get methods, SafetyService-bound permission boundaries, duplicate checks, dependency checks before delete, or Java compile verification for IntelliConnect. Also use when deciding whether a delete should fail on dependencies or cascade-delete related tables.
 ---
 
 # IntelliConnect Service Style
@@ -198,6 +198,10 @@ public class ThingParam {
 ```
 
 Use `Integer` for optional `id` and nullable request fields that need `@NotNull`.
+
+## Response DTO Pattern
+
+Use regular Java classes annotated with Lombok `@Data` for new response DTOs under `top.rslly.iot.param.response`, including nested DTOs in paginated responses. Declare nested DTO classes `static`. Add `@AllArgsConstructor` when callers initialize all fields through a constructor.
 
 ## Safety Boundary
 

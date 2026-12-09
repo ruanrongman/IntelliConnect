@@ -492,6 +492,21 @@ public class Tool {
     return otaXiaozhiService.otaList(header);
   }
 
+  @Operation(summary = "分页查询小智设备")
+  @RequestMapping(value = "/xiaozhi/otaManage/page", method = RequestMethod.GET)
+  public JsonResult<?> xiaoZhiOtaPage(@RequestHeader("Authorization") String header,
+      @RequestParam("pageNum") @Min(1) int pageNum,
+      @RequestParam("pageSize") @Min(1) int pageSize,
+      @RequestParam(value = "productId", required = false) @Min(1) Integer productId) {
+    return otaXiaozhiService.otaPage(header, pageNum, pageSize, productId);
+  }
+
+  @Operation(summary = "查询小智设备连接统计")
+  @RequestMapping(value = "/xiaozhi/otaManage/stats", method = RequestMethod.GET)
+  public JsonResult<?> xiaoZhiOtaStats(@RequestHeader("Authorization") String header) {
+    return otaXiaozhiService.otaStats(header);
+  }
+
   @RequestMapping(value = "/xiaozhi/otaManage", method = RequestMethod.POST)
   public JsonResult<?> xiaoZhiOtaBind(@Valid @RequestBody OtaXiaozhi otaXiaozhi,
       @RequestHeader("Authorization") String header) {

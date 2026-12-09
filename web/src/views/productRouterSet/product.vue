@@ -1,130 +1,155 @@
 <template>
-  <a-button type="primary" @click="showModal">
-    新建/修改配置
-  </a-button>
-  <a-modal :visible="visible"  
-  :footer="null"
-  @cancel="handleCancel"
-  @create="handleCreate">
-  <a-form
-    :model="formState"
-    name="basic"
-    :label-col="{ span: 6 }"
-    :wrapper-col="{ span: 16 }"
-    autocomplete="off"
-    @finish="onFinish"
-    @finishFailed="onFinishFailed"
+  <a-modal
+    :open="open"
+    :title="editing ? '修改配置' : '新建配置'"
+    ok-text="保存"
+    cancel-text="取消"
+    :confirm-loading="saving"
+    :ok-button-props="{
+      htmlType: 'submit',
+      form: 'product-router-config',
+      disabled: !editing && (loadingProducts || !options.length),
+    }"
+    :closable="!saving"
+    :keyboard="!saving"
+    :mask-closable="!saving"
+    destroy-on-close
+    @cancel="close"
   >
-   <a-form-item
-      label="偏好设置"
-      name="prompt"
-      :rules="[
-        { required: true, message: 'Please input your prompt!' },
-        { max: 2000, message: '输入内容不能超过2000字符!' }
-      ]"
-    >
-      <a-textarea 
-        v-model:value="formState.prompt" 
-        :rows="6"
-        :maxlength="2000"
-        show-count
-        placeholder="请输入您的偏好设置..."
-      />
-    </a-form-item>
-
-    <a-form-item
-      label="产品id"
-      name="productId"
-      :rules="[{ required: true, message: 'Please select your productId!' }]"
-    >
-      <a-select
-        v-model:value="formState.productId"
-        :options="options"
-        placeholder="请选择产品"
-        allowClear
-      />
-    </a-form-item>
-    <a-form-item :wrapper-col="{ offset: 8, span: 16 }">
-      <a-button type="primary" html-type="submit">Submit</a-button>
-    </a-form-item>
-  </a-form>
+    <a-form id="product-router-config" :model="formState" layout="vertical" @finish="save">
+      <a-form-item
+        label="产品"
+        name="productId"
+        :rules="[{ required: true, message: '请选择产品' }]"
+      >
+        <a-input v-if="editing" :value="formState.productId" disabled />
+        <a-select
+          v-else
+          v-model:value="formState.productId"
+          :options="options"
+          :loading="loadingProducts"
+          not-found-content="没有可新建配置的产品"
+          placeholder="请选择产品"
+          allow-clear
+        />
+      </a-form-item>
+      <a-form-item
+        label="偏好设置"
+        name="prompt"
+        :rules="[
+          { required: true, whitespace: true, message: '请输入偏好设置' },
+          { max: 2000, message: '输入内容不能超过 2000 字符' },
+        ]"
+      >
+        <a-textarea
+          v-model:value="formState.prompt"
+          :rows="6"
+          :maxlength="2000"
+          show-count
+          placeholder="请输入偏好设置"
+        />
+      </a-form-item>
+    </a-form>
   </a-modal>
 </template>
+
 <script setup>
-import { reactive, ref, toRaw } from 'vue';
-import { message } from 'ant-design-vue';
-import { postProductRouterSet } from '@/api/productRouterSet';
-import { getProduct } from '@/api/product';
+import { computed, ref, watch } from 'vue'
+import { message } from 'ant-design-vue'
+import { getProduct } from '@/api/product'
+import { postProductRouterSet, updateProductRouterSet } from '@/api/productRouterSet'
 
-const visible = ref(false);
-const options = ref([]);
+const props = defineProps({
+  open: Boolean,
+  record: { type: Object, default: null },
+  configuredProducts: { type: Array, required: true },
+})
+const emit = defineEmits(['update:open', 'refresh'])
 
-const showModal = () => {
-  fetchProduct(); // 打开弹窗时获取产品列表
-  visible.value = !visible.value;
-};
+const formState = ref({})
+const products = ref([])
+const loadingProducts = ref(false)
+const saving = ref(false)
+const editing = computed(() => props.record !== null)
 
-const handleCancel = () => {
-  visible.value = false;
-};
+const options = computed(() => {
+  const configured = new Set(props.configuredProducts)
+  return products.value
+    .filter((product) => !configured.has(product.id))
+    .map((product) => ({ value: product.id, label: product.productName }))
+})
 
-const handleCreate = () => {
-  visible.value = false;
-};
+watch(
+  () => props.open,
+  (open, _, onCleanup) => {
+    if (!open) return
+    formState.value = {
+      productId: props.record?.productId,
+      prompt: props.record?.prompt ?? '',
+    }
+    if (editing.value) return
 
-// 获取产品列表
-const fetchProduct = () => {
-  getProduct()
-    .then((res) => {
-      const { data, errorCode } = res.data;
-      if (errorCode == 2001) {
-        // 如果有路由，取消注释下面这行
-        // router.push('/login');
-      }
-      options.value = data.map((item, index) => ({
-        value: item.id,
-        label: item.productName,
-      }));
+    let active = true
+    onCleanup(() => {
+      active = false
     })
-    .catch((err) => {
-      console.log(err);
-    });
-};
+    products.value = []
+    loadingProducts.value = true
+    getProduct()
+      .then(({ data }) => {
+        if (!active) return
+        if (data.errorCode === 200) {
+          products.value = data.data ?? []
+        } else {
+          message.error('获取产品列表失败')
+        }
+      })
+      .catch(() => {
+        if (active) message.error('获取产品列表失败')
+      })
+      .finally(() => {
+        if (active) loadingProducts.value = false
+      })
+  }
+)
 
-const formState = reactive({
-  prompt: "",
-  productId: "" // 改为字符串，与下拉选择保持一致
-});
+function close() {
+  if (!saving.value) emit('update:open', false)
+}
 
-const handleSubmit = () => {
-  postProductRouterSet(toRaw(formState))
-    .then((res) => {
-      const { data, errorCode } = res.data;
-      console.log('auth', data);
-      if (errorCode != 200) {
-        message.error("创建失败!");
-        console.log("error");
-      } else {
-        message.success("创建成功!");
-        console.log(data);
-        // 重置表单
-        formState.code = '';
-        formState.productId = '';
-      }
-    })
-    .catch((err) => {
-      console.log(err);
-      message.error("创建失败，请重试!");
-    });
-};
+async function save({ productId, prompt }) {
+  if (saving.value) return
+  if (!editing.value && !options.value.some((option) => option.value === productId)) {
+    message.warning('请选择尚未配置语义路由的产品')
+    return
+  }
 
-const onFinish = values => {
-  console.log('Success:', values);
-  handleSubmit();
-  visible.value = false;
-};
-
-const onFinishFailed = errorInfo => {
-  console.log('Failed:', errorInfo);
-};
+  const id = props.record?.id
+  const action = editing.value ? '修改' : '新建'
+  saving.value = true
+  try {
+    const payload = { productId, prompt }
+    const { data } =
+      id === undefined
+        ? await postProductRouterSet(payload)
+        : await updateProductRouterSet(id, payload)
+    if (data.errorCode === 3005) {
+      message.warning('该产品已有语义路由配置，请在列表中修改')
+      formState.value.productId = undefined
+      emit('refresh')
+      return
+    }
+    if (data.errorCode !== 200) {
+      message.error(data.errorMsg ? `${action}失败：${data.errorMsg}` : `${action}失败，请重试`)
+      return
+    }
+    message.success(`${action}成功`)
+    emit('update:open', false)
+    emit('refresh')
+  } catch {
+    message.error(`${action}失败，请重试`)
+  } finally {
+    saving.value = false
+  }
+}
 </script>

@@ -20,6 +20,9 @@
         <a-select
           v-model:value="formState.agentId"
           :options="agentOptions"
+          :loading="agentOptionsLoading"
+          show-search
+          option-filter-prop="label"
           placeholder="请选择代理设备"
           allowClear
         />
@@ -62,13 +65,14 @@ import { reactive, ref, toRaw } from 'vue'
 import { useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
 import { PlusOutlined } from '@ant-design/icons-vue'
-import { getCodingAgentDevice } from '@/api/codingAgentDevice'
+import { getCodingAgentDeviceOptions } from '@/api/codingAgentDevice'
 import { postCodingAgentSession } from '@/api/codingAgentSession'
 
 const emit = defineEmits(['created'])
 const router = useRouter()
 const visible = ref(false)
 const agentOptions = ref([])
+const agentOptionsLoading = ref(false)
 
 const statusOptions = [
   { value: 'READY', label: 'READY' },
@@ -88,22 +92,16 @@ const formState = reactive({
   finalStatus: '',
 })
 
-const fetchCodingAgentDevice = () => {
-  getCodingAgentDevice()
-    .then((res) => {
-      const { data, errorCode } = res.data
-      if (errorCode === 2001) {
-        router.push('/login')
-        return
-      }
-      agentOptions.value = (data || []).map((item) => ({
-        value: item.id,
-        label: `${item.id} / ${item.agentType} / ${item.pairCode}`,
-      }))
-    })
-    .catch((err) => {
-      console.log(err)
-    })
+const fetchCodingAgentDevice = async () => {
+  if (agentOptionsLoading.value) return
+  agentOptionsLoading.value = true
+  try {
+    agentOptions.value = await getCodingAgentDeviceOptions()
+  } catch (error) {
+    message.error(error.message || '加载代理设备失败')
+  } finally {
+    agentOptionsLoading.value = false
+  }
 }
 
 const showModal = () => {

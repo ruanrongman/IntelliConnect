@@ -1,132 +1,132 @@
 <template>
-  <a-button type="primary" @click="showModal">
-    新建配置
-  </a-button>
-  <a-modal :visible="visible"  
-  :footer="null"
-  @cancel="handleCancel"
-  @create="handleCreate">
-  <a-form
-    :model="formState"
-    name="basic"
-    :label-col="{ span: 6 }"
-    :wrapper-col="{ span: 16 }"
-    autocomplete="off"
-    @finish="onFinish"
-    @finishFailed="onFinishFailed"
+  <a-space wrap>
+    <a-button type="primary" @click="openForm(false)">新建配置</a-button>
+    <a-button @click="openForm(true)">手动添加设备</a-button>
+  </a-space>
+
+  <a-modal
+    v-model:open="visible"
+    :title="manual ? '手动添加设备' : '通过验证码绑定设备'"
+    :footer="null"
+    :closable="!submitting"
+    :mask-closable="!submitting"
+    :keyboard="!submitting"
+    destroy-on-close
   >
-    <a-form-item
-      label="小智验证码"
-      name="code"
-      :rules="[{ required: true, message: 'Please input your code!' }]"
+    <a-form
+      :model="form"
+      :label-col="{ span: 6 }"
+      :wrapper-col="{ span: 16 }"
+      autocomplete="off"
+      @finish="submitBinding"
     >
-      <a-input v-model:value="formState.code" />
-    </a-form-item>
+      <a-form-item v-if="manual" key="mac" label="MAC 地址" name="mac" :rules="macRules">
+        <a-input v-model:value="form.mac" placeholder="例如 aa:bb:cc:dd:ee:ff" />
+      </a-form-item>
 
-    <a-form-item
-      label="产品id"
-      name="productId"
-      :rules="[{ required: true, message: 'Please select your productId!' }]"
-    >
-      <a-select
-        v-model:value="formState.productId"
-        :options="options"
-        placeholder="请选择产品"
-        allowClear
-      />
-    </a-form-item>
+      <a-form-item v-else key="code" label="小智验证码" name="code" :rules="codeRules">
+        <a-input v-model:value="form.code" inputmode="numeric" placeholder="请输入设备显示的验证码" />
+      </a-form-item>
 
-    <a-form-item
-      label="设备昵称"
-      name="nickName"
-      :rules="[{ required: true, message: 'Please input your nickName!' }]"
-    >
-      <a-input v-model:value="formState.nickName" placeholder="请输入设备昵称" />
-    </a-form-item>
+      <a-form-item label="产品" name="productId" :rules="[{ required: true, message: '请选择产品' }]">
+        <a-select
+          v-model:value="form.productId"
+          :options="options"
+          :loading="loadingProducts"
+          placeholder="请选择产品"
+          allow-clear
+        />
+      </a-form-item>
 
-    <a-form-item :wrapper-col="{ offset: 8, span: 16 }">
-      <a-button type="primary" html-type="submit">Submit</a-button>
-    </a-form-item>
-  </a-form>
+      <a-form-item
+        label="设备昵称"
+        name="nickName"
+        :rules="[{ required: true, whitespace: true, message: '请输入设备昵称' }]"
+      >
+        <a-input v-model:value="form.nickName" :maxlength="255" placeholder="请输入设备昵称" />
+      </a-form-item>
+
+      <a-form-item :wrapper-col="{ offset: 6, span: 16 }">
+        <a-button type="primary" html-type="submit" :loading="submitting">
+          {{ manual ? '添加设备' : '绑定设备' }}
+        </a-button>
+      </a-form-item>
+    </a-form>
   </a-modal>
 </template>
+
 <script setup>
-import { reactive, ref, toRaw } from 'vue';
-import { message } from 'ant-design-vue';
-import { postXiaoZhiManager } from '@/api/xiaoZhi';
-import { getProduct } from '@/api/product';
+import { reactive, ref } from 'vue'
+import { message } from 'ant-design-vue'
+import { getProduct } from '@/api/product'
+import { postXiaoZhiManager } from '@/api/xiaoZhi'
 
-const visible = ref(false);
-const options = ref([]);
+const emit = defineEmits(['created'])
+const visible = ref(false)
+const manual = ref(false)
+const loadingProducts = ref(false)
+const submitting = ref(false)
+const options = ref([])
+const form = reactive({ mac: '', code: '', productId: undefined, nickName: '' })
 
-const showModal = () => {
-  fetchProduct(); // 打开弹窗时获取产品列表
-  visible.value = !visible.value;
-};
+const macRules = [
+  {
+    required: true,
+    transform: (value) => value.trim(),
+    pattern: /^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i,
+    message: '请输入完整的 MAC 地址，例如 aa:bb:cc:dd:ee:ff',
+  },
+]
+const codeRules = [
+  {
+    required: true,
+    transform: (value) => value.trim(),
+    pattern: /^\d{6}$/,
+    message: '请输入设备显示的 6 位数字验证码',
+  },
+]
 
-const handleCancel = () => {
-  visible.value = false;
-};
+async function openForm(useMac) {
+  manual.value = useMac
+  Object.assign(form, { mac: '', code: '', productId: undefined, nickName: '' })
+  visible.value = true
+  if (loadingProducts.value) return
 
-const handleCreate = () => {
-  visible.value = false;
-};
+  options.value = []
+  loadingProducts.value = true
+  try {
+    const { data: result } = await getProduct()
+    if (result.errorCode !== 200) {
+      throw new Error(result.errorMsg || '加载产品失败')
+    }
+    options.value = result.data.map(({ id, productName }) => ({
+      value: id,
+      label: productName || String(id),
+    }))
+  } catch (error) {
+    message.error(error.message || '加载产品失败')
+  } finally {
+    loadingProducts.value = false
+  }
+}
 
-// 获取产品列表
-const fetchProduct = () => {
-  getProduct()
-    .then((res) => {
-      const { data, errorCode } = res.data;
-      if (errorCode == 2001) {
-        // 如果有路由，取消注释下面这行
-        // router.push('/login');
-      }
-      options.value = data.map((item, index) => ({
-        value: item.id,
-        label: item.productName,
-      }));
-    })
-    .catch((err) => {
-      console.log(err);
-    });
-};
-
-const formState = reactive({
-  code: "",
-  productId: "", // 改为字符串,与下拉选择保持一致
-  nickName: ""
-});
-
-const handleSubmit = () => {
-  postXiaoZhiManager(toRaw(formState))
-    .then((res) => {
-      const { data, errorCode } = res.data;
-      console.log('auth', data);
-      if (errorCode != 200) {
-        message.error("绑定失败!");
-        console.log("error");
-      } else {
-        message.success("绑定成功，请立即重启设备后生效!");
-        console.log(data);
-        // 重置表单
-        formState.code = '';
-        formState.productId = '';
-        formState.nickName = '';
-      }
-    })
-    .catch((err) => {
-      console.log(err);
-      message.error("创建失败，请重试!");
-    });
-};
-
-const onFinish = values => {
-  console.log('Success:', values);
-  handleSubmit();
-  visible.value = false;
-};
-
-const onFinishFailed = errorInfo => {
-  console.log('Failed:', errorInfo);
-};
+async function submitBinding() {
+  if (submitting.value) return
+  submitting.value = true
+  try {
+    const { productId, nickName, mac, code } = form
+    const identifier = manual.value ? { mac: mac.trim() } : { code: code.trim() }
+    const { data: result } = await postXiaoZhiManager({ productId, nickName, ...identifier })
+    if (result.errorCode !== 200) {
+      throw new Error(result.errorMsg || '绑定失败')
+    }
+    visible.value = false
+    message.success('设备绑定成功，请重启设备后生效')
+    emit('created')
+  } catch (error) {
+    message.error(error.message || '绑定失败')
+  } finally {
+    submitting.value = false
+  }
+}
 </script>

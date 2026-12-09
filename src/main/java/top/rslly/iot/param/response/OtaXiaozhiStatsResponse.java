@@ -17,36 +17,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package top.rslly.iot.models;
+package top.rslly.iot.param.response;
 
-import jakarta.persistence.*;
-import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Size;
-import lombok.Getter;
-import lombok.Setter;
+import lombok.AllArgsConstructor;
+import lombok.Data;
 
-@Getter
-@Setter
-@Entity
-@Table(name = "coding_agent_device")
-public class CodingAgentDevice {
-  @Id
-  @GeneratedValue(strategy = GenerationType.IDENTITY)
-  @Column(name = "id", nullable = false)
-  private Integer id;
-
-  @Size(max = 255)
-  @NotNull
-  @Column(name = "pair_code", nullable = false)
-  private String pairCode;
-
-  @Size(max = 255)
-  @NotNull
-  @Column(name = "agent_type", nullable = false)
-  private String agentType;
-  @NotNull
-  @Column(name = "product_id", nullable = false)
-  private Integer productId;
-
-
+@Data
+@AllArgsConstructor
+public class OtaXiaozhiStatsResponse {
+  private long total;
+  private long connected;
+  private long disconnected;
 }

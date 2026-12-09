@@ -252,14 +252,24 @@ ai:
     skip-tool-prefix: true
     # TTS缓存保留时间，单位是毫秒。默认是一天
     cache-expire-time: 86400000
+    # 单位是请求数。单个应用实例中允许等待 DashScope 流式 TTS 的最大并发数。
     dashscope-max-concurrent: 64
+    # 单位是毫秒。流式 TTS 请求等待并发许可的最长时间，0 表示立即返回。
     dashscope-acquire-timeout-ms: 5000
+    # 单位是连接数。DashScope SDK HTTP 连接池可保留的最大连接数。
     dashscope-connection-pool-size: 128
+    # 单位是请求数。DashScope SDK HTTP 客户端允许的最大异步请求数。
     dashscope-max-async-requests: 128
+    # 单位是请求数。DashScope SDK HTTP 客户端允许的单主机最大异步请求数。
     dashscope-max-async-requests-per-host: 128
+    # 单位是秒。连接到 DashScope 服务的超时时间。
     dashscope-connect-timeout-seconds: 10
+    # 单位是秒。向 DashScope 服务写入请求数据的超时时间。
     dashscope-write-timeout-seconds: 20
+    # 单位是秒。等待 DashScope 服务返回数据的超时时间。
     dashscope-read-timeout-seconds: 120
+    # 单位是毫秒。PCM 音频片段首尾的淡入淡出时长，设置为 0 可关闭。
+    boundary-fade-ms: 5
   chromeDrive-path: XXX
   chrome-path: XXX
   audio-tmp-path: D://temp-music//

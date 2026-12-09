@@ -24,17 +24,21 @@ export function uploadWorkspaceFiles(productId, chatId, files, onUploadProgress)
   return request({ url: `${base}/files`, method: 'post', data, onUploadProgress }).then(unwrap)
 }
 
-export async function downloadWorkspaceFile(file, params) {
+export async function fetchWorkspaceFile(fileId, params) {
   const response = await request({
-    url: `${base}/files/${encodeURIComponent(file.id)}/download`,
+    url: `${base}/files/${encodeURIComponent(fileId)}/download`,
     params,
     responseType: 'blob',
   })
-  if (response.data.type?.includes('application/json')) {
+  if (/(?:json|javascript)/i.test(response.data.type)) {
     const error = JSON.parse(await response.data.text())
-    throw new Error(error.errorMsg || '下载失败')
+    throw Object.assign(new Error(error.errorMsg || '下载失败'), { errorCode: error.errorCode })
   }
-  const url = URL.createObjectURL(response.data)
+  return response.data
+}
+
+export async function downloadWorkspaceFile(file, params) {
+  const url = URL.createObjectURL(await fetchWorkspaceFile(file.id, params))
   const link = document.createElement('a')
   link.href = url
   link.download = file.name

@@ -26,14 +26,22 @@ import com.alibaba.fastjson.serializer.SerializerFeature;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import top.rslly.iot.dao.*;
 import top.rslly.iot.models.OtaXiaozhiEntity;
 import top.rslly.iot.models.ProductEntity;
+import top.rslly.iot.models.UserProductBindEntity;
+import top.rslly.iot.models.WxProductBindEntity;
 import top.rslly.iot.models.WxUserEntity;
 import top.rslly.iot.param.request.OtaXiaozhi;
+import top.rslly.iot.param.response.OtaXiaozhiDeviceResponse;
+import top.rslly.iot.param.response.OtaXiaozhiStatsResponse;
 import top.rslly.iot.utility.JwtTokenUtil;
 import top.rslly.iot.utility.RedisUtil;
 import top.rslly.iot.utility.result.JsonResult;
@@ -52,10 +60,16 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 @Service
 @Slf4j
 public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
+  private static final Pattern MAC_PATTERN = Pattern.compile("([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}");
+  private static final Pattern BINDING_CODE_PATTERN = Pattern.compile("[0-9]{6}");
+
   @Resource
   private OtaXiaozhiRepository otaXiaozhiRepository;
   @Resource
@@ -151,31 +165,141 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
   }
 
   @Override
+  @Transactional(readOnly = true)
+  public JsonResult<?> otaPage(String token, int pageNum, int pageSize, Integer productId) {
+    if (pageNum < 1 || pageSize < 1 || (productId != null && productId < 1)
+        || (long) (pageNum - 1) * pageSize > Integer.MAX_VALUE) {
+      return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
+    }
+    String tokenDeal = token.replace(JwtTokenUtil.TOKEN_PREFIX, "");
+    String role = JwtTokenUtil.getUserRole(tokenDeal);
+    String username = JwtTokenUtil.getUsername(tokenDeal);
+    Pageable pageable = PageRequest.of(pageNum - 1, pageSize, Sort.by("id"));
+    Page<OtaXiaozhiEntity> devicePage;
+    if (role.equals("ROLE_" + "wx_user")) {
+      var users = wxUserRepository.findAllByName(username);
+      if (users.isEmpty()) {
+        return ResultTool.fail(ResultCode.COMMON_FAIL);
+      }
+      var user = users.getFirst();
+      List<Integer> productIds =
+          wxProductBindRepository.findAllByAppidAndOpenid(user.getAppid(), user.getOpenid())
+              .stream().map(WxProductBindEntity::getProductId).distinct().toList();
+      if (productId != null) {
+        productIds = productIds.contains(productId) ? List.of(productId) : List.of();
+      }
+      devicePage = productIds.isEmpty() ? Page.empty(pageable)
+          : otaXiaozhiRepository.findAllByProductIdIn(productIds, pageable);
+    } else if (!"[ROLE_admin]".equals(role)) {
+      var users = userRepository.findAllByUsername(username);
+      if (users.isEmpty()) {
+        return ResultTool.fail(ResultCode.COMMON_FAIL);
+      }
+      List<Integer> productIds = userProductBindRepository.findAllByUserId(users.getFirst().getId())
+          .stream().map(UserProductBindEntity::getProductId).distinct().toList();
+      if (productId != null) {
+        productIds = productIds.contains(productId) ? List.of(productId) : List.of();
+      }
+      devicePage = productIds.isEmpty() ? Page.empty(pageable)
+          : otaXiaozhiRepository.findAllByProductIdIn(productIds, pageable);
+    } else if (productId == null) {
+      devicePage = otaXiaozhiRepository.findAll(pageable);
+    } else {
+      devicePage = otaXiaozhiRepository.findAllByProductIdIn(List.of(productId), pageable);
+    }
+    return ResultTool.success(toDeviceResponsePage(devicePage));
+  }
+
+  private Page<OtaXiaozhiDeviceResponse> toDeviceResponsePage(Page<OtaXiaozhiEntity> devices) {
+    List<Integer> pageProductIds =
+        devices.stream().map(OtaXiaozhiEntity::getProductId).distinct().toList();
+    Map<Integer, ProductEntity> products = pageProductIds.isEmpty() ? Map.of()
+        : productRepository.findAllByIdIn(pageProductIds).stream()
+            .collect(Collectors.toMap(ProductEntity::getId, Function.identity()));
+    return devices.map(device -> {
+      var product = products.get(device.getProductId());
+      return new OtaXiaozhiDeviceResponse(device.getId(), device.getProductId(),
+          product == null ? null : product.getProductName(), device.getDeviceId(),
+          device.getNickName(), device.getBoardType(), device.getBoardName(), device.getUserName(),
+          device.getStatus());
+    });
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public JsonResult<?> otaStats(String token) {
+    String tokenDeal = token.replace(JwtTokenUtil.TOKEN_PREFIX, "");
+    String role = JwtTokenUtil.getUserRole(tokenDeal);
+    String username = JwtTokenUtil.getUsername(tokenDeal);
+    List<Integer> productIds = List.of();
+    long total = 0;
+    long connected = 0;
+    if (role.equals("ROLE_" + "wx_user")) {
+      var users = wxUserRepository.findAllByName(username);
+      if (users.isEmpty()) {
+        return ResultTool.fail(ResultCode.COMMON_FAIL);
+      }
+      var user = users.getFirst();
+      productIds =
+          wxProductBindRepository.findAllByAppidAndOpenid(user.getAppid(), user.getOpenid())
+              .stream().map(WxProductBindEntity::getProductId).distinct().toList();
+    } else if (!role.equals("[ROLE_admin]")) {
+      var users = userRepository.findAllByUsername(username);
+      if (users.isEmpty()) {
+        return ResultTool.fail(ResultCode.COMMON_FAIL);
+      }
+      productIds = userProductBindRepository.findAllByUserId(users.getFirst().getId())
+          .stream().map(UserProductBindEntity::getProductId).distinct().toList();
+    } else {
+      total = otaXiaozhiRepository.count();
+      connected = otaXiaozhiRepository.countByStatus("connected");
+    }
+    if (!productIds.isEmpty()) {
+      total = otaXiaozhiRepository.countByProductIdIn(productIds);
+      connected = otaXiaozhiRepository.countByProductIdInAndStatus(productIds, "connected");
+    }
+    OtaXiaozhiStatsResponse result =
+        new OtaXiaozhiStatsResponse(total, connected, total - connected);
+    return ResultTool.success(result);
+  }
+
+  @Override
   @Transactional(rollbackFor = Exception.class)
   public JsonResult<?> bindDevice(OtaXiaozhi otaXiaozhi, String token) {
-    String token_deal = token.replace(JwtTokenUtil.TOKEN_PREFIX, "");
-    String role = JwtTokenUtil.getUserRole(token_deal);
-    String username = JwtTokenUtil.getUsername(token_deal);
+    int productId = otaXiaozhi.getProductId();
+    if (productRepository.findAllById(productId).isEmpty()) {
+      return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
+    }
+    String mac = otaXiaozhi.getMac() == null ? "" : otaXiaozhi.getMac().strip();
+    if (!mac.isEmpty()) {
+      if (!MAC_PATTERN.matcher(mac).matches()) {
+        return ResultTool.fail(ResultCode.MAC_FORMAT_ERROR);
+      }
+    } else {
+      String code = otaXiaozhi.getCode() == null ? "" : otaXiaozhi.getCode().strip();
+      if (!BINDING_CODE_PATTERN.matcher(code).matches()) {
+        return ResultTool.fail(ResultCode.USER_CODE_ERROR);
+      }
+      if (!(redisUtil.get(code)instanceof String registeredDeviceId)
+          || registeredDeviceId.isBlank()) {
+        return ResultTool.fail(ResultCode.USER_CODE_ERROR);
+      }
+      mac = registeredDeviceId;
+    }
+    if (!otaXiaozhiRepository.findAllByDeviceId(mac).isEmpty()) {
+      return ResultTool.fail(ResultCode.ENTITY_EXIST);
+    }
+
+    String tokenDeal = token.replace(JwtTokenUtil.TOKEN_PREFIX, "");
     OtaXiaozhiEntity otaXiaozhiEntity = new OtaXiaozhiEntity();
-    List<ProductEntity> productEntityList =
-        productRepository.findAllById(otaXiaozhi.getProductId());
-    if (productEntityList.isEmpty() || !redisUtil.hasKey(otaXiaozhi.getCode())) {
-      return ResultTool.fail(ResultCode.COMMON_FAIL);
-    }
-    String mac = (String) redisUtil.get(otaXiaozhi.getCode());
-    var p1 = otaXiaozhiRepository.findAllByDeviceId(mac);
-    var p2 = otaXiaozhiRepository.findAllByProductIdAndDeviceId(otaXiaozhi.getProductId(), mac);
-    if (!p1.isEmpty() || !p2.isEmpty()) {
-      return ResultTool.fail(ResultCode.COMMON_FAIL);
-    }
     otaXiaozhiEntity.setDeviceId(mac);
     otaXiaozhiEntity.setNickName(otaXiaozhi.getNickName());
-    otaXiaozhiEntity.setProductId(otaXiaozhi.getProductId());
-    otaXiaozhiEntity.setUserName(username);
+    otaXiaozhiEntity.setProductId(productId);
+    otaXiaozhiEntity.setUserName(JwtTokenUtil.getUsername(tokenDeal));
     otaXiaozhiEntity.setBoardType("未知");
     otaXiaozhiEntity.setBoardName("未知");
     otaXiaozhiEntity.setStatus("disconnected");
-    otaXiaozhiEntity.setRole(role);
+    otaXiaozhiEntity.setRole(JwtTokenUtil.getUserRole(tokenDeal));
     var result = otaXiaozhiRepository.save(otaXiaozhiEntity);
     return ResultTool.success(result);
   }

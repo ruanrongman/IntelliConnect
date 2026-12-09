@@ -19,6 +19,8 @@
  */
 package top.rslly.iot.dao;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -33,6 +35,14 @@ public interface OtaXiaozhiRepository extends JpaRepository<OtaXiaozhiEntity, Lo
   List<OtaXiaozhiEntity> findAllById(int id);
 
   List<OtaXiaozhiEntity> findAllByProductId(int productId);
+
+  Page<OtaXiaozhiEntity> findAllByProductIdIn(List<Integer> productIds, Pageable pageable);
+
+  long countByStatus(String status);
+
+  long countByProductIdIn(List<Integer> productIds);
+
+  long countByProductIdInAndStatus(List<Integer> productIds, String status);
 
   List<OtaXiaozhiEntity> findAllByProductIdAndDeviceId(int productId, String deviceId);
 

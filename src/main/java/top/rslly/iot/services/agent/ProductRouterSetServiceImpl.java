@@ -26,7 +26,6 @@ import top.rslly.iot.dao.*;
 import top.rslly.iot.models.ProductRouterSetEntity;
 import top.rslly.iot.models.WxUserEntity;
 import top.rslly.iot.param.request.ProductRouterSet;
-import top.rslly.iot.services.thingsModel.ProductServiceImpl;
 import top.rslly.iot.utility.JwtTokenUtil;
 import top.rslly.iot.utility.RedisUtil;
 import top.rslly.iot.utility.result.JsonResult;
@@ -50,7 +49,7 @@ public class ProductRouterSetServiceImpl implements ProductRouterSetService {
   @Resource
   private UserRepository userRepository;
   @Resource
-  private ProductServiceImpl productService;
+  private ProductRepository productRepository;
   @Resource
   private WxProductActiveRepository wxProductActiveRepository;
   @Resource
@@ -119,36 +118,50 @@ public class ProductRouterSetServiceImpl implements ProductRouterSetService {
 
   @Override
   @Transactional(rollbackFor = Exception.class)
-  public JsonResult<?> postProductRouterSet(ProductRouterSet productRouterSet) {
-    if (productService.findAllById(productRouterSet.getProductId()).isEmpty())
+  public JsonResult<?> postProductRouterSet(ProductRouterSet productRouterSet, boolean createOnly) {
+    int productId = productRouterSet.getProductId();
+    if (productRepository.findLockedById(productId).isEmpty())
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
-    ProductRouterSetEntity productRouterSetEntity = new ProductRouterSetEntity();
-    var productRouterSetEntityList =
-        productRouterSetRepository.findAllByProductId(productRouterSet.getProductId());
-    if (!productRouterSetEntityList.isEmpty()) {
-      productRouterSetEntity.setId(productRouterSetEntityList.get(0).getId());
+    var existing = productRouterSetRepository.findLockedByProductId(productId);
+    if (!existing.isEmpty()) {
+      if (createOnly)
+        return ResultTool.fail(ResultCode.ENTITY_EXIST);
+      return savePrompt(existing.getFirst(), productRouterSet.getPrompt());
     }
-    productRouterSetEntity.setProductId(productRouterSet.getProductId());
-    productRouterSetEntity.setPrompt(productRouterSet.getPrompt());
-    if (redisUtil.hasKey("memory" + "chatProduct" + productRouterSet.getProductId())) {
-      redisUtil.del("memory" + "chatProduct" + productRouterSet.getProductId());
+    var entity = new ProductRouterSetEntity();
+    entity.setProductId(productId);
+    return savePrompt(entity, productRouterSet.getPrompt());
+  }
+
+  @Override
+  @Transactional(rollbackFor = Exception.class)
+  public JsonResult<?> updateProductRouterSet(int id, ProductRouterSet productRouterSet) {
+    var existing = productRouterSetRepository.findLockedByIdAndProductId(id,
+        productRouterSet.getProductId());
+    if (existing.isEmpty())
+      return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
+    return savePrompt(existing.get(), productRouterSet.getPrompt());
+  }
+
+  private JsonResult<?> savePrompt(ProductRouterSetEntity entity, String prompt) {
+    entity.setPrompt(prompt);
+    int productId = entity.getProductId();
+    if (redisUtil.hasKey("memory" + "chatProduct" + productId)) {
+      redisUtil.del("memory" + "chatProduct" + productId);
     }
-    var otaXiaozhiEntityList =
-        otaXiaozhiRepository.findAllByProductId(productRouterSet.getProductId());
+    var otaXiaozhiEntityList = otaXiaozhiRepository.findAllByProductId(productId);
     for (var s : otaXiaozhiEntityList) {
-      if (redisUtil
-          .hasKey("memory" + "chatProduct" + productRouterSet.getProductId() + s.getDeviceId())) {
-        redisUtil.del("memory" + "chatProduct" + productRouterSet.getProductId() + s.getDeviceId());
+      if (redisUtil.hasKey("memory" + "chatProduct" + productId + s.getDeviceId())) {
+        redisUtil.del("memory" + "chatProduct" + productId + s.getDeviceId());
       }
     }
-    var wxProductActiveEntityList =
-        wxProductActiveRepository.findAllByProductId(productRouterSet.getProductId());
+    var wxProductActiveEntityList = wxProductActiveRepository.findAllByProductId(productId);
     for (var s : wxProductActiveEntityList) {
       if (redisUtil.hasKey("memory" + s.getAppid() + s.getOpenid())) {
         redisUtil.del("memory" + s.getAppid() + s.getOpenid());
       }
     }
-    var result = productRouterSetRepository.save(productRouterSetEntity);
+    var result = productRouterSetRepository.save(entity);
     return ResultTool.success(result);
   }
 

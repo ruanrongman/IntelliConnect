@@ -43,7 +43,9 @@ router.beforeEach((to, from, next) => {
       }
     } else {
       //  不存在token
-      next('/login')
+      next(to.name === 'WorkspaceDownload'
+        ? { name: 'Login', query: { ...to.query, resume: 'workspace-download' } }
+        : '/login')
     }
   }
 })

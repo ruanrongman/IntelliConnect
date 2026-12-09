@@ -1,54 +1,99 @@
 <template>
   <div class="product-container">
-    <HeaderCard :device="homeData"/>
+    <HeaderCard :device="homeData" />
     <div class="product-content">
       <div class="action-bar">
-        <product />
+        <a-button type="primary" @click="openEditor()">新建配置</a-button>
       </div>
-      <Mytable />
+      <Mytable :records="records" @edit="openEditor" @delete="removeConfig" />
+      <ConfigForm
+        v-model:open="editorOpen"
+        :record="editingRecord"
+        :configured-products="configuredProducts"
+        @refresh="refreshConfigs"
+      />
     </div>
   </div>
 </template>
 
 <script setup>
 import HeaderCard from './HeaderCard.vue'
-import product from './product.vue'
+import ConfigForm from './product.vue'
 import Mytable from './Mytable.vue'
 import { getConnectedNum } from '@/api/connectedNum'
-import { reactive, onUnmounted } from 'vue'
-let homeData = reactive({
-      num: 0,
-      connected: 0,
-      disconnected: 0
-    })
+import { getProductRouterSet, deleteProductRouterSet } from '@/api/productRouterSet'
+import { message } from 'ant-design-vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 
-let intervalId = setInterval(  //设置定时器，1s更新一次
-	function(){
-    //option.series[0].data[0] = option.series[0].data[0]+5
-    //console.log(option)
-		//setOption(option)
-    getConnectedNum().then((res) => {
-          const { data ,errorCode} = res.data
-          if(errorCode==2001){
-           router.push('/login')
-          }else if(errorCode==200){
-            const {num,connectedNum,disconnectedNum} = data.data
-            homeData.num = num
-            homeData.connected = connectedNum
-            homeData.disconnected = disconnectedNum
-            console.log(num)
-          }
-         
-        })
-        .catch((err) => {
-          console.log(err)
-        })
-	},5000
-);
-onUnmounted(() => {
-  clearInterval(intervalId)
-  console.log(`the component is now unmounted.`)
+const homeData = reactive({ num: 0, connected: 0, disconnected: 0 })
+const records = ref([])
+const configuredProducts = computed(() => records.value.map((record) => record.productId))
+const editorOpen = ref(false)
+const editingRecord = ref(null)
+
+let configPoll
+let statsPoll
+let configRequest = 0
+let loadingConfigs = false
+
+onMounted(() => {
+  refreshConfigs()
+  refreshStats()
+  configPoll = setInterval(() => {
+    if (!loadingConfigs) refreshConfigs()
+  }, 1000)
+  statsPoll = setInterval(refreshStats, 5000)
 })
+onUnmounted(() => {
+  clearInterval(configPoll)
+  clearInterval(statsPoll)
+})
+
+function openEditor(record = null) {
+  editingRecord.value = record
+  editorOpen.value = true
+}
+
+async function refreshConfigs() {
+  const request = ++configRequest
+  loadingConfigs = true
+  try {
+    const { data } = await getProductRouterSet()
+    if (request === configRequest) {
+      records.value = data.errorCode === 200 && Array.isArray(data.data) ? data.data : []
+    }
+  } catch (error) {
+    console.error(error)
+  } finally {
+    if (request === configRequest) loadingConfigs = false
+  }
+}
+
+async function refreshStats() {
+  try {
+    const { data } = await getConnectedNum()
+    if (data.errorCode === 200) {
+      const { num, connectedNum, disconnectedNum } = data.data.data
+      Object.assign(homeData, { num, connected: connectedNum, disconnected: disconnectedNum })
+    }
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+async function removeConfig(id) {
+  try {
+    const { data } = await deleteProductRouterSet({ id })
+    if (data.errorCode === 200) {
+      message.success('删除成功')
+      refreshConfigs()
+    } else {
+      message.error('删除失败')
+    }
+  } catch {
+    message.error('删除失败，请重试')
+  }
+}
 </script>
 
 <style lang="scss" scoped>

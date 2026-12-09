@@ -204,11 +204,12 @@
 import { ref, reactive } from 'vue'
 import { UserOutlined, LockOutlined } from '@ant-design/icons-vue'
 import { loginIn } from '@/api/user'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useStore } from 'vuex'
 import { message } from 'ant-design-vue'
 
 const router = useRouter()
+const route = useRoute()
 const store = useStore()
 const loginForm = reactive({
   username: '',
@@ -225,7 +226,10 @@ const handleSubmit = (values) => {
       if (errorCode === 200) {
         store.commit('auth/GENERATE_ROUTES', data)
         store.commit('auth/SET_AUTH', data)
-        router.push('/dashboard')
+        const { resume, productId, chatId, fileId, name } = route.query
+        router.replace(resume === 'workspace-download'
+          ? { name: 'WorkspaceDownload', query: { productId, chatId, fileId, name } }
+          : '/dashboard')
       } else if(errorCode === 2007){
         message.warn('账号不存在')
       } else if(errorCode === 2003){

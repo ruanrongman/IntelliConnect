@@ -3,6 +3,11 @@ import { createRouter, createWebHashHistory, createWebHistory } from 'vue-router
 // import asyncRoutes from './asyncRoutes'
 const routes = [
   {
+    path: '/workspace-download',
+    name: 'WorkspaceDownload',
+    component: () => import('@/views/workspace/download.vue'),
+  },
+  {
     path: '/login',
     name: 'Login',
     component: () => import('@/views/login/index.vue'),

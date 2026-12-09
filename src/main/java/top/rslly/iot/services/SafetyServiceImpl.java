@@ -363,11 +363,12 @@ public class SafetyServiceImpl implements SafetyService {
 
   @Override
   public boolean controlAuthorizeCodingAgentDevice(String token, int id) {
-    List<CodingAgentDevice> codingAgentDeviceList = codingAgentDeviceService.findAllById(id);
-    if (codingAgentDeviceList.isEmpty())
+    List<CodingAgentDeviceEntity> codingAgentDeviceEntityList =
+        codingAgentDeviceService.findAllById(id);
+    if (codingAgentDeviceEntityList.isEmpty())
       throw new NullPointerException("codingAgentDeviceId not found!");
     return this.controlAuthorizeProduct(token,
-        codingAgentDeviceList.get(0).getProductId());
+        codingAgentDeviceEntityList.get(0).getProductId());
   }
 
   @Override

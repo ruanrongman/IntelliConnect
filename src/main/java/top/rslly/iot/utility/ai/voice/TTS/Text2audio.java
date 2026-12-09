@@ -53,18 +53,21 @@ import java.util.function.Consumer;
 @Component
 @Slf4j
 public class Text2audio implements TtsService {
-  private static final int BOUNDARY_FADE_MS = 5;
+  // Filled from the DashScope API key, and copied when each request is created.
   private static SpeechSynthesisParam param;
+  // Created from the connection pool and timeout settings during application startup.
   private static volatile ConnectionOptions connectionOptions;
-  private volatile Semaphore ttsSemaphore = new Semaphore(64, true);
-  private int dashscopeMaxConcurrent = 64;
-  private long dashscopeAcquireTimeoutMs = 5000;
-  private int connectionPoolSize = 128;
-  private int maximumAsyncRequests = 128;
-  private int maximumAsyncRequestsPerHost = 128;
-  private long connectTimeoutSeconds = 10;
-  private long writeTimeoutSeconds = 20;
-  private long readTimeoutSeconds = 120;
+  // Initialized alongside the permit count supplied in application.yaml.
+  private volatile Semaphore ttsSemaphore;
+  private int dashscopeMaxConcurrent;
+  private long dashscopeAcquireTimeoutMs;
+  private int connectionPoolSize;
+  private int maximumAsyncRequests;
+  private int maximumAsyncRequestsPerHost;
+  private long connectTimeoutSeconds;
+  private long writeTimeoutSeconds;
+  private long readTimeoutSeconds;
+  private int boundaryFadeMs;
   @Autowired
   private ProductRoleServiceImpl productRoleService;
 
@@ -83,8 +86,13 @@ public class Text2audio implements TtsService {
     }
 
     ReactCallback(int sampleRate, int frameDurationMs, Consumer<byte[]> onChunk) {
+      this(sampleRate, frameDurationMs, 0, onChunk);
+    }
+
+    ReactCallback(int sampleRate, int frameDurationMs, int boundaryFadeMs,
+        Consumer<byte[]> onChunk) {
       this.onChunk = onChunk;
-      this.encoder = new OpusEncoderUtils(sampleRate, 1, frameDurationMs, BOUNDARY_FADE_MS);
+      this.encoder = new OpusEncoderUtils(sampleRate, 1, frameDurationMs, boundaryFadeMs);
     }
 
     @Override
@@ -187,45 +195,50 @@ public class Text2audio implements TtsService {
             .build();
   }
 
-  @Value("${ai.tts.dashscope-max-concurrent:64}")
+  @Value("${ai.tts.dashscope-max-concurrent}")
   public void setDashscopeMaxConcurrent(int dashscopeMaxConcurrent) {
     this.dashscopeMaxConcurrent = Math.max(1, dashscopeMaxConcurrent);
     this.ttsSemaphore = new Semaphore(this.dashscopeMaxConcurrent, true);
   }
 
-  @Value("${ai.tts.dashscope-acquire-timeout-ms:5000}")
+  @Value("${ai.tts.dashscope-acquire-timeout-ms}")
   public void setDashscopeAcquireTimeoutMs(long dashscopeAcquireTimeoutMs) {
     this.dashscopeAcquireTimeoutMs = Math.max(0L, dashscopeAcquireTimeoutMs);
   }
 
-  @Value("${ai.tts.dashscope-connection-pool-size:128}")
+  @Value("${ai.tts.dashscope-connection-pool-size}")
   public void setConnectionPoolSize(int connectionPoolSize) {
     this.connectionPoolSize = Math.max(1, connectionPoolSize);
   }
 
-  @Value("${ai.tts.dashscope-max-async-requests:128}")
+  @Value("${ai.tts.dashscope-max-async-requests}")
   public void setMaximumAsyncRequests(int maximumAsyncRequests) {
     this.maximumAsyncRequests = Math.max(1, maximumAsyncRequests);
   }
 
-  @Value("${ai.tts.dashscope-max-async-requests-per-host:128}")
+  @Value("${ai.tts.dashscope-max-async-requests-per-host}")
   public void setMaximumAsyncRequestsPerHost(int maximumAsyncRequestsPerHost) {
     this.maximumAsyncRequestsPerHost = Math.max(1, maximumAsyncRequestsPerHost);
   }
 
-  @Value("${ai.tts.dashscope-connect-timeout-seconds:10}")
+  @Value("${ai.tts.dashscope-connect-timeout-seconds}")
   public void setConnectTimeoutSeconds(long connectTimeoutSeconds) {
     this.connectTimeoutSeconds = Math.max(1L, connectTimeoutSeconds);
   }
 
-  @Value("${ai.tts.dashscope-write-timeout-seconds:20}")
+  @Value("${ai.tts.dashscope-write-timeout-seconds}")
   public void setWriteTimeoutSeconds(long writeTimeoutSeconds) {
     this.writeTimeoutSeconds = Math.max(1L, writeTimeoutSeconds);
   }
 
-  @Value("${ai.tts.dashscope-read-timeout-seconds:120}")
+  @Value("${ai.tts.dashscope-read-timeout-seconds}")
   public void setReadTimeoutSeconds(long readTimeoutSeconds) {
     this.readTimeoutSeconds = Math.max(1L, readTimeoutSeconds);
+  }
+
+  @Value("${ai.tts.boundary-fade-ms}")
+  public void setBoundaryFadeMs(int boundaryFadeMs) {
+    this.boundaryFadeMs = Math.max(0, boundaryFadeMs);
   }
 
   @PostConstruct
@@ -282,8 +295,10 @@ public class Text2audio implements TtsService {
 
   @Async("taskExecutor")
   public void asyncSynthesizeAndSaveAudio(String text, String chatId) {
-    ReactCallback callback = new ReactCallback(chatId, ignored -> {
-    });
+    ReactCallback callback = new ReactCallback(
+        AudioFrameDuration.resolveOutboundSampleRate(chatId),
+        AudioFrameDuration.resolveOutboundFrameDurationMs(chatId), boundaryFadeMs, ignored -> {
+        });
     ResolvedVoice resolvedVoice = resolveVoice(null);
     SpeechSynthesisParam localParam = SpeechSynthesisParam.builder()
         .apiKey(param.getApiKey())
@@ -329,7 +344,8 @@ public class Text2audio implements TtsService {
   @Override
   public boolean streamTextAudio(String chatId, String text, Float pitch, Float speed,
       String voice, int sampleRate, int frameDurationMs, Consumer<byte[]> onChunk) {
-    ReactCallback callback = new ReactCallback(sampleRate, frameDurationMs, onChunk);
+    ReactCallback callback =
+        new ReactCallback(sampleRate, frameDurationMs, boundaryFadeMs, onChunk);
     try {
       ResolvedVoice resolvedVoice = resolveVoice(voice);
       // 创建线程安全的参数副本

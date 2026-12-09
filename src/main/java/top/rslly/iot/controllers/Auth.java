@@ -587,6 +587,7 @@ public class Auth {
   @Operation(summary = "添加产品语义路由设置", description = "仅添加当前用户产品语义路由设置")
   @RequestMapping(value = "/productRouterSet", method = RequestMethod.POST)
   public JsonResult<?> postProductRouterSet(@Valid @RequestBody ProductRouterSet productRouterSet,
+      @RequestParam(value = "createOnly", defaultValue = "false") boolean createOnly,
       @RequestHeader("Authorization") String header) {
     try {
       if (!safetyService.controlAuthorizeProduct(header, productRouterSet.getProductId()))
@@ -594,7 +595,21 @@ public class Auth {
     } catch (NullPointerException e) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
-    return productRouterSetService.postProductRouterSet(productRouterSet);
+    return productRouterSetService.postProductRouterSet(productRouterSet, createOnly);
+  }
+
+  @Operation(summary = "修改产品语义路由设置", description = "按配置 ID 修改当前用户产品的语义路由设置")
+  @RequestMapping(value = "/productRouterSet", method = RequestMethod.PUT)
+  public JsonResult<?> updateProductRouterSet(@RequestParam("id") int id,
+      @Valid @RequestBody ProductRouterSet productRouterSet,
+      @RequestHeader("Authorization") String header) {
+    try {
+      if (!safetyService.controlAuthorizeProduct(header, productRouterSet.getProductId()))
+        return ResultTool.fail(ResultCode.NO_PERMISSION);
+    } catch (NullPointerException e) {
+      return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
+    }
+    return productRouterSetService.updateProductRouterSet(id, productRouterSet);
   }
 
   @Operation(summary = "删除产品语义路由设置", description = "仅删除当前用户产品语义路由设置")
@@ -612,8 +627,12 @@ public class Auth {
 
   @Operation(summary = "获取编码代理设备", description = "获取当前用户可见的编码代理设备")
   @RequestMapping(value = "/codingAgentDevice", method = RequestMethod.GET)
-  public JsonResult<?> getCodingAgentDevice(@RequestHeader("Authorization") String header) {
-    return codingAgentDeviceService.getCodingAgentDevice(header);
+  public JsonResult<?> getCodingAgentDevice(@RequestHeader("Authorization") String header,
+      @RequestParam("pageNum") @Min(value = 1, message = "pageNum 必须大于等于 1") int pageNum,
+      @RequestParam("pageSize") @Min(value = 1, message = "pageSize 必须大于等于 1") int pageSize,
+      @RequestParam(value = "productId", required = false) @Min(value = 1,
+          message = "productId 必须大于 0") Integer productId) {
+    return codingAgentDeviceService.getCodingAgentDevice(header, pageNum, pageSize, productId);
   }
 
   @Operation(summary = "添加编码代理设备", description = "添加编码代理设备")

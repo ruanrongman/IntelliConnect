@@ -230,7 +230,7 @@ public class ProductServiceImpl implements ProductService {
     List<ProductEntity> result =
         productRepository.findAllByProductName(productEntity.getProductName());
     if (!result.isEmpty())
-      return ResultTool.fail(ResultCode.COMMON_FAIL);
+      return ResultTool.fail(ResultCode.PRODUCT_NAME_EXIST);
     else {
       ProductEntity productEntity1 = productRepository.save(productEntity);
       if (role.equals("ROLE_" + "wx_user")) {
@@ -389,10 +389,10 @@ public class ProductServiceImpl implements ProductService {
         timeScheduleRepository.findAllByProductId(id);
     List<ProductAsrEntity> productAsrEntityList =
         productAsrRepository.findAllByProductId(id);
-    List<CodingAgentDevice> codingAgentDeviceList =
+    List<CodingAgentDeviceEntity> codingAgentDeviceEntityList =
         codingAgentDeviceRepository.findAllByProductId(id);
     List<CodingAgentSession> codingAgentSessionList = new ArrayList<>();
-    for (var codingAgentDevice : codingAgentDeviceList) {
+    for (var codingAgentDevice : codingAgentDeviceEntityList) {
       codingAgentSessionList.addAll(
           codingAgentSessionRepository.findAllByAgentId(codingAgentDevice.getId()));
     }
@@ -482,7 +482,7 @@ public class ProductServiceImpl implements ProductService {
         if (!productKnowledgeGraphicPromptEntityList.isEmpty()) {
           productKnowledgeGraphicPromptRepository.deleteAllByProductId(id);
         }
-        if (!codingAgentDeviceList.isEmpty()) {
+        if (!codingAgentDeviceEntityList.isEmpty()) {
           codingAgentDeviceRepository.deleteAllByProductId(id);
         }
         return ResultTool.success(result);

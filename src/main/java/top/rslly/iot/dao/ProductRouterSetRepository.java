@@ -19,16 +19,25 @@
  */
 package top.rslly.iot.dao;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.transaction.annotation.Transactional;
 import top.rslly.iot.models.ProductRouterSetEntity;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface ProductRouterSetRepository extends JpaRepository<ProductRouterSetEntity, Long> {
   List<ProductRouterSetEntity> findAllById(int id);
 
   List<ProductRouterSetEntity> findAllByProductId(int productId);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  List<ProductRouterSetEntity> findLockedByProductId(int productId);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  Optional<ProductRouterSetEntity> findLockedByIdAndProductId(int id, int productId);
 
   @Transactional
   List<ProductRouterSetEntity> deleteAllByProductId(int productId);

@@ -57,6 +57,12 @@ const permission = {
 }
 const product ={
   productPage: '产品页面',
+  deviceIntegration: '设备接入',
+  ota: '空中升级',
+  agentManagement: '智能体与会话',
+  knowledgeAndTools: '知识与工具',
+  modelAndVoice: '模型与语音',
+  codingAgent: '编码代理',
   productXiaoZhi:'小智绑定',
   rodakDeviceBinding: 'Rodak 设备绑定',
   aiChat:'智能体工作台',
