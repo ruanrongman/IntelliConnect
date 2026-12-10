@@ -693,6 +693,7 @@ async function sendMessage() {
   updateConversationStatus(conversationChatId, '正在生成回复...')
   await scrollToBottom()
   clearSubmittedInput(conversationChatId, submittedInput)
+  let receivedUsage = false
   try {
     await streamAiControl({
       productId,
@@ -708,6 +709,7 @@ async function sendMessage() {
         assistantMessage.reasoningContent += chunk
       },
       onUsage: (usage) => {
+        receivedUsage = true
         assistantMessage.usage = usage
         conversationUsage.set(
           conversationChatId,
@@ -745,6 +747,9 @@ async function sendMessage() {
       streamContexts.delete(conversationChatId)
     }
     scrollActiveConversation(conversationChatId)
+  }
+  if (!receivedUsage) {
+    await loadConversationUsage(productId, conversationChatId)
   }
   if (String(selectedProductId.value) === String(productId)) {
     await loadConversations(productId, true)
@@ -895,6 +900,8 @@ async function stopStream() {
     await stopAiControlStream(streamContext.productId, streamContext.streamId)
   } catch (error) {
     updateConversationStatus(chatId, error.message || '停止失败', 'warn')
+  } finally {
+    await loadConversationUsage(streamContext.productId, chatId)
   }
 }
 
