@@ -118,8 +118,9 @@ public final class LlmUsageTracker {
 
   static void record(LlmCallRecord record, LlmUsageContext.Frame frame) {
     if (frame != null) {
+      boolean trackContextUsage = frame.trackContextUsage();
       for (LlmUsageAccumulator accumulator : frame.accumulators()) {
-        accumulator.add(record);
+        accumulator.add(record, trackContextUsage);
       }
     }
     logRecord(record);

@@ -66,8 +66,9 @@ public class ThreadPoolTaskConfig {
 
     TaskExecutorAdapter executor =
         new TaskExecutorAdapter(Executors.newThreadPerTaskExecutor(factory));
-    // Async work (memory, emotion, graph updates) keeps the caller's LLM usage attribution.
-    executor.setTaskDecorator(LlmUsageContext::wrap);
+    // Async work (memory, emotion, graph updates) keeps product/chat attribution for logs without
+    // racing with or polluting the caller's turn accumulator.
+    executor.setTaskDecorator(LlmUsageContext::wrapDetached);
     return executor;
   }
 

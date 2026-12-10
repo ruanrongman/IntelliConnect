@@ -121,4 +121,9 @@ test('turns add up like the backend sum', () => {
   assert.equal(addTurnUsage(null, { calls: 0 }), null)
   // a total loaded from the backend already carries its turn count
   assert.equal(addTurnUsage({ ...two, turns: 7 }, second).turns, 8)
+  // a turn without reported context keeps the previous conversation context
+  const silentTurn = { calls: 1, reportedCalls: 0, maxPromptTokens: 0, contextWindowTokens: 300000, contextUsage: 0 }
+  const afterSilent = addTurnUsage(two, silentTurn)
+  assert.equal(afterSilent.maxPromptTokens, 5000)
+  assert.equal(afterSilent.contextUsage, 0.0167)
 })

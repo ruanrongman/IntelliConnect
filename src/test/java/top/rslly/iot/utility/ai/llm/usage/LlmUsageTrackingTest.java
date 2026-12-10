@@ -187,6 +187,65 @@ class LlmUsageTrackingTest {
   }
 
   @Test
+  void clampsOutOfBoundsProviderCacheFields() {
+    CompletionUsage usage = CompletionUsage.builder()
+        .promptTokens(500)
+        .completionTokens(20)
+        .totalTokens(520)
+        .promptTokensDetails(CompletionUsage.PromptTokensDetails.builder()
+            .cachedTokens(2000)
+            .putAdditionalProperty("cache_creation_input_tokens", JsonValue.from(300))
+            .build())
+        .build();
+
+    LlmUsage parsed = LlmUsage.fromOpenAi(usage);
+
+    assertEquals(new LlmUsage(500, 500, 0, 20, 0), parsed);
+    assertEquals(0, parsed.uncachedPromptTokens());
+  }
+
+  @Test
+  void isolatesSubAgentContextUsageWhileKeepingTotals() throws Exception {
+    LlmUsageAccumulator turn = new LlmUsageAccumulator(100_000);
+    LlmUsageAccumulator detachedTask = new LlmUsageAccumulator(100_000);
+    try (LlmUsageContext.Scope outer = LlmUsageContext.open(7, "chat-1", turn)) {
+      LlmUsageTracker.begin("host", "router", List.of(), false)
+          .finish(new LlmUsage(20_000, 10_000, 0, 100, 0));
+      try (LlmUsageContext.Scope isolated = LlmUsageContext.isolateContext()) {
+        LlmUsageTracker.begin("host", "subagent", List.of(), false)
+            .finish(new LlmUsage(150_000, 120_000, 0, 500, 0));
+        Thread summaryWorker = Thread.ofVirtual().start(LlmUsageContext.wrap(
+            () -> LlmUsageTracker.begin("host", "summary", List.of(), false)
+                .finish(new LlmUsage(160_000, 0, 0, 200, 0))));
+        summaryWorker.join();
+      }
+      Thread asyncWorker = Thread.ofVirtual().start(LlmUsageContext.wrapDetached(() -> {
+        assertEquals(7, LlmUsageContext.current().productId());
+        assertEquals("chat-1", LlmUsageContext.current().chatId());
+        LlmUsageTracker.begin("host", "bg-memory", List.of(), false)
+            .finish(new LlmUsage(200_000, 0, 0, 50, 0));
+        try (LlmUsageContext.Scope taskScope = LlmUsageContext.open(7, null, detachedTask)) {
+          LlmUsageTracker.begin("host", "bg-kg", List.of(), false)
+              .finish(new LlmUsage(12_000, 0, 0, 40, 0));
+        }
+      }));
+      asyncWorker.join();
+    }
+
+    LlmUsageSummary summary = turn.summary();
+    assertEquals(3, summary.getCalls());
+    assertEquals(330_000, summary.getPromptTokens());
+    assertEquals(130_000, summary.getCachedTokens());
+    assertEquals(20_000, summary.getMaxPromptTokens());
+    assertEquals(0.2, summary.getContextUsage(), 1e-4);
+
+    LlmUsageSummary taskSummary = detachedTask.summary();
+    assertEquals(1, taskSummary.getCalls());
+    assertEquals(12_000, taskSummary.getMaxPromptTokens());
+    assertEquals(0.12, taskSummary.getContextUsage(), 1e-4);
+  }
+
+  @Test
   void tagsTurnAccumulatorWithFirstRequestIdOnly() {
     LlmUsageAccumulator turn = new LlmUsageAccumulator();
     LlmUsageContext.setRequestId("outside-any-scope");

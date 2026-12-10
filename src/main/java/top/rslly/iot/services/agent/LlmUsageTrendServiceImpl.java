@@ -44,6 +44,7 @@ import top.rslly.iot.param.request.LlmUsageTrendQuery;
 import top.rslly.iot.param.response.LlmUsageTrendResponse;
 import top.rslly.iot.param.response.LlmUsageTrendResponse.Point;
 import top.rslly.iot.utility.JwtTokenUtil;
+import top.rslly.iot.utility.ai.llm.usage.LlmUsageAccumulator;
 import top.rslly.iot.utility.result.JsonResult;
 import top.rslly.iot.utility.result.ResultCode;
 import top.rslly.iot.utility.result.ResultTool;
@@ -138,7 +139,8 @@ public class LlmUsageTrendServiceImpl implements LlmUsageTrendService {
           buckets.put(bucket.getBucketIndex(),
               new Point(label, prompt + completion, prompt, completion, cached,
                   bucket.getCacheCreationTokens(),
-                  prompt == 0 ? 0 : (double) cached / prompt,
+                  prompt <= 0 ? 0
+                      : LlmUsageAccumulator.ratio(Math.min(Math.max(0L, cached), prompt), prompt),
                   bucket.getCalls(), bucket.getReportedCalls()));
         }
       }

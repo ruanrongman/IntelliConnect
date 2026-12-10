@@ -31,7 +31,8 @@ import lombok.Setter;
 @Entity
 @Table(name = "llm_turn_usage", indexes = {
     @Index(name = "idx_llm_turn_usage_request_id", columnList = "request_id", unique = true),
-    @Index(name = "idx_llm_turn_usage_chat_id", columnList = "chat_id")})
+    @Index(name = "idx_llm_turn_usage_chat_id", columnList = "chat_id"),
+    @Index(name = "idx_llm_turn_usage_product_time", columnList = "product_id, time")})
 @Getter
 @Setter
 public class LlmTurnUsageEntity {

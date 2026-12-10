@@ -53,6 +53,22 @@ class LlmUsageSummaryTest {
   }
 
   @Test
+  void retainsLastValidContextWhenLatestTurnHasNoReportedContext() {
+    LlmUsageSummary first = turn(2, 3000, 1000, 2000, 100, 8000, 0.032);
+    LlmUsageSummary missing = new LlmUsageSummary();
+    missing.setCalls(1);
+    missing.setReportedCalls(0);
+    missing.setContextWindowTokens(250000);
+
+    LlmUsageSummary total = LlmUsageSummary.sumOfTurns(List.of(first, missing));
+
+    assertEquals(2, total.getTurns());
+    assertEquals(3, total.getCalls());
+    assertEquals(8000, total.getMaxPromptTokens());
+    assertEquals(0.032, total.getContextUsage());
+  }
+
+  @Test
   void emptyOrNullTurnsGiveNoTotal() {
     assertNull(LlmUsageSummary.sumOfTurns(null));
     assertNull(LlmUsageSummary.sumOfTurns(List.of()));
