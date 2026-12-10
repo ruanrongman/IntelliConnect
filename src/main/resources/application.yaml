@@ -330,6 +330,15 @@ ai:
     # 产品可用 user config 覆盖：knowledge_graph.query.min_score / max_depth / max_neighbors / max_chars
     # 显式查询（/kg/graphic/query、Agent 图谱工具）不受影响
     query:
+      # 是否在每轮对话中启用知识图谱上下文召回（未部署 ChromaDB 或压测时可设为 false 直接短路）
+      enabled: true
+      # 产品“是否存在图谱节点”短路缓存时长（毫秒），无节点产品直接跳过向量计算与 ChromaDB 查询
+      node-exists-cache-ms: 30000
+      circuit-breaker:
+        # 连续检索失败达到该次数后打开熔断器，避免外部向量库抖动拖垮每轮首包延迟
+        failure-threshold: 3
+        # 熔断冷却时长（毫秒），到期后放行单次半开探测
+        open-duration-ms: 30000
       # Chroma 分数 = (1 + 余弦) / 2；bge-small-zh 下闲聊最高约 0.77、相关问题从 0.79 起。换 embedding 模型需重新标定
       min-score: 0.78
       # 从命中节点向外扩展的跳数，0 表示只要命中节点
