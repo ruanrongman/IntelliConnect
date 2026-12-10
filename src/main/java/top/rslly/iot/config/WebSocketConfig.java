@@ -19,6 +19,7 @@
  */
 package top.rslly.iot.config;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.socket.server.standard.ServerEndpointExporter;
@@ -122,13 +123,37 @@ public class WebSocketConfig extends ServerEndpointConfig.Configurator {
         && !"null".equalsIgnoreCase(ip);
   }
 
+  static final int DEFAULT_MAX_TEXT_MESSAGE_BUFFER_SIZE = 131072;
+  static final int DEFAULT_MAX_BINARY_MESSAGE_BUFFER_SIZE = 65536;
+  static final long DEFAULT_MAX_SESSION_IDLE_TIMEOUT_MS = 15 * 600000L;
+
   @Bean
-  public ServletServerContainerFactoryBean createWebSocketContainer() {
+  public ServletServerContainerFactoryBean createWebSocketContainer(
+      @Value("${websocket.max-text-message-buffer-size:"
+          + DEFAULT_MAX_TEXT_MESSAGE_BUFFER_SIZE + "}") int maxTextMessageBufferSize,
+      @Value("${websocket.max-binary-message-buffer-size:"
+          + DEFAULT_MAX_BINARY_MESSAGE_BUFFER_SIZE + "}") int maxBinaryMessageBufferSize,
+      @Value("${websocket.max-session-idle-timeout-ms:"
+          + DEFAULT_MAX_SESSION_IDLE_TIMEOUT_MS + "}") long maxSessionIdleTimeoutMs) {
+    if (maxTextMessageBufferSize <= 0) {
+      throw new IllegalArgumentException(
+          "websocket.max-text-message-buffer-size must be positive: " + maxTextMessageBufferSize);
+    }
+    if (maxBinaryMessageBufferSize <= 0) {
+      throw new IllegalArgumentException(
+          "websocket.max-binary-message-buffer-size must be positive: "
+              + maxBinaryMessageBufferSize);
+    }
+    if (maxSessionIdleTimeoutMs < 0) {
+      throw new IllegalArgumentException(
+          "websocket.max-session-idle-timeout-ms must be non-negative: "
+              + maxSessionIdleTimeoutMs);
+    }
     ServletServerContainerFactoryBean container = new ServletServerContainerFactoryBean();
-    // 在此处设置bufferSize
-    container.setMaxTextMessageBufferSize(5120000);
-    container.setMaxBinaryMessageBufferSize(5120000);
-    container.setMaxSessionIdleTimeout(15 * 600000L);
+    // 在此处设置bufferSize（支持通过 application.yaml 的 websocket.* 覆盖）
+    container.setMaxTextMessageBufferSize(maxTextMessageBufferSize);
+    container.setMaxBinaryMessageBufferSize(maxBinaryMessageBufferSize);
+    container.setMaxSessionIdleTimeout(maxSessionIdleTimeoutMs);
     return container;
   }
 
