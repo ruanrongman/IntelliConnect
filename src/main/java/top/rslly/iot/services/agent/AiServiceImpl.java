@@ -434,12 +434,15 @@ public class AiServiceImpl implements AiService {
       String answer = router.response(result, chatId, productId);
       aiResponse.put("text", answer);
       if (tts) {
-        var audio = Text2audio.synthesizeAndSaveAudio(answer, getProductVoice(productId)).array();
+        String voice = getProductVoice(productId);
+        var synthesized = Text2audio.synthesizeAndSaveAudio(answer, voice);
+        byte[] audio = new byte[synthesized.remaining()];
+        synthesized.get(audio);
         audio = AudioUtils.VoiceBitChange(audio);
         if (!stream)
           aiResponse.put("audio", Base64.getEncoder().encodeToString(audio));
         else
-          text2audio.asyncSynthesizeAndSaveAudio(answer, chatId);
+          text2audio.asyncSynthesizeAndSaveAudio(answer, chatId, voice);
       }
     } catch (Exception e) {
       log.error(e.getMessage());

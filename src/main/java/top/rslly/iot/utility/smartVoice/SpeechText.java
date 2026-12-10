@@ -22,7 +22,7 @@ package top.rslly.iot.utility.smartVoice;
 import java.util.regex.Pattern;
 
 public final class SpeechText {
-  private static final String PUNCTUATION = "？！：；~。～";
+  private static final String PUNCTUATION = "？！：；~。～।॥؟؛។៕။";
   private static final String[] PUNCTUATION_PAIRS = {"? ", "! ", "\" ", " \"", ": ", ", ", ". "};
   private static final Pattern EMOJI = Pattern.compile(
       "[#*0-9]\\x{FE0F}?\\x{20E3}|(?=[\\x{1F300}-\\x{1F64F}\\x{1F680}-\\x{1F6FF}"
