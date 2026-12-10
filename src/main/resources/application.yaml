@@ -1,6 +1,13 @@
 server:
   tomcat:
     tcp-nodelay: true
+websocket:
+  # Tomcat WebSocket 握手时会按此上限为每个连接预分配文本(char[])与二进制(byte[])缓冲区并常驻整个连接生命周期
+  # 单连接常驻堆开销约 = max-text-message-buffer-size * 2 + max-binary-message-buffer-size（默认约 320 KB，避免触发 G1 Humongous 分配）
+  max-text-message-buffer-size: 131072
+  max-binary-message-buffer-size: 65536
+  # 空闲会话超时时间（毫秒），默认 9000000（150 分钟）
+  max-session-idle-timeout-ms: 9000000
 spring:
   threads:
     virtual:
