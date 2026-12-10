@@ -54,7 +54,7 @@ public class Mqtt implements ApplicationRunner {
   @Value("${mqtt.password}")
   public void setPassword(String password) {
     this.Password = password;
-    log.info("密码{}", password);
+    log.info("密码已配置");
   }
 
   @Override
