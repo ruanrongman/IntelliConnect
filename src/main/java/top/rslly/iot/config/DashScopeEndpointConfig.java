@@ -45,9 +45,14 @@ public class DashScopeEndpointConfig {
     String version = Constants.apiVersion == null || Constants.apiVersion.isBlank()
         ? "v1"
         : Constants.apiVersion;
-    String websocketRoot = root.startsWith("https://")
-        ? "wss://" + root.substring("https://".length())
-        : root;
+    String websocketRoot;
+    if (root.startsWith("https://")) {
+      websocketRoot = "wss://" + root.substring("https://".length());
+    } else if (root.startsWith("http://")) {
+      websocketRoot = "ws://" + root.substring("http://".length());
+    } else {
+      websocketRoot = root;
+    }
     Constants.baseHttpApiUrl = root + "/api/" + version;
     Constants.baseWebsocketApiUrl = websocketRoot + "/api-ws/" + version + "/inference/";
     log.info("DashScope SDK 自定义端点: http={}, websocket={}",
