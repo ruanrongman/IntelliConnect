@@ -65,10 +65,19 @@ cd ..
 
 ### 2. 预演迁移（DryRun）
 
-先使用 `-DryRun` 检查待迁移向量数量、维度以及知识库/知识图谱分类统计（不会写入 Qdrant）：
+先使用 DryRun 检查待迁移向量数量、维度以及知识库/知识图谱分类统计（不会写入 Qdrant）：
+
+**Windows (PowerShell)：**
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\migrate-chroma-to-qdrant.ps1 -DryRun
+```
+
+**Linux / macOS (Bash + Python 3)：**
+
+```bash
+chmod +x ./scripts/migrate-chroma-to-qdrant.sh
+./scripts/migrate-chroma-to-qdrant.sh --dry-run
 ```
 
 示例输出：
@@ -84,12 +93,24 @@ DryRun complete! Would migrate 100 points (KB chunks=0, KG nodes=100, other=0).
 
 ### 3. 正式执行迁移
 
+**Windows (PowerShell)：**
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\migrate-chroma-to-qdrant.ps1 `
   -ChromaUrl http://127.0.0.1:8000 `
   -QdrantUrl http://127.0.0.1:6333 `
   -CollectionName knowledge_chat `
   -BatchSize 100
+```
+
+**Linux / macOS (Bash + Python 3)：**
+
+```bash
+./scripts/migrate-chroma-to-qdrant.sh \
+  --chroma-url http://127.0.0.1:8000 \
+  --qdrant-url http://127.0.0.1:6333 \
+  --collection-name knowledge_chat \
+  --batch-size 100
 ```
 
 脚本会自动完成：
@@ -100,15 +121,15 @@ powershell -ExecutionPolicy Bypass -File .\scripts\migrate-chroma-to-qdrant.ps1 
 
 ### 脚本参数一览
 
-| 参数 | 默认值 | 说明 |
-| :--- | :--- | :--- |
-| `-ChromaUrl` | `http://127.0.0.1:8000` | ChromaDB REST 地址 |
-| `-QdrantUrl` | `http://127.0.0.1:6333` | Qdrant REST 地址 |
-| `-QdrantApiKey` | 空 | Qdrant 开启鉴权时的 API Key |
-| `-CollectionName` | `knowledge_chat` | 集合名称 |
-| `-PayloadTextKey` | `text_segment` | 与 `rag.qdrant.payload-text-key` 保持一致 |
-| `-BatchSize` | `100` | 单批迁移条数 |
-| `-DryRun` | 关 | 仅检查与统计，不写入 Qdrant |
+| Windows 参数 | Linux 参数 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `-ChromaUrl` | `--chroma-url` | `http://127.0.0.1:8000` | ChromaDB REST 地址 |
+| `-QdrantUrl` | `--qdrant-url` | `http://127.0.0.1:6333` | Qdrant REST 地址 |
+| `-QdrantApiKey` | `--qdrant-api-key` | 空（Linux 支持 `$QDRANT_API_KEY`） | Qdrant 开启鉴权时的 API Key |
+| `-CollectionName` | `--collection-name` | `knowledge_chat` | 集合名称 |
+| `-PayloadTextKey` | `--payload-text-key` | `text_segment` | 与 `rag.qdrant.payload-text-key` 保持一致 |
+| `-BatchSize` | `--batch-size` | `100` | 单批迁移条数 |
+| `-DryRun` | `--dry-run` | 关 | 仅检查与统计，不写入 Qdrant |
 
 ---
 
