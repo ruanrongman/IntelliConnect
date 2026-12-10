@@ -226,6 +226,9 @@ ai:
   vad:
     timeout: 60
     timeoutRealtime: 120
+    # 启动就绪后预热 Silero VAD ONNX 共享会话池，避免首台设备建连时触发冷启动卡顿
+    warmup-enabled: true
+    warmup-async: true
   asr:
     provider: funasr # dashscope 或 funasr
     wx_smart_robot_asr: dashscope
