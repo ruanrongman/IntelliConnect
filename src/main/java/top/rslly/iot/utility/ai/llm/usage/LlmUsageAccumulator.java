@@ -38,13 +38,17 @@ public class LlmUsageAccumulator {
   }
 
   public synchronized void add(LlmCallRecord record) {
+    add(record, true);
+  }
+
+  public synchronized void add(LlmCallRecord record, boolean trackContextUsage) {
     if (record == null) {
       return;
     }
     long minCacheable = LlmUsageTracker.minCacheableTokens();
-    total.add(record, minCacheable);
+    total.add(record, minCacheable, trackContextUsage);
     String scene = record.scene() == null ? "unknown" : record.scene();
-    scenes.computeIfAbsent(scene, key -> new Totals()).add(record, minCacheable);
+    scenes.computeIfAbsent(scene, key -> new Totals()).add(record, minCacheable, true);
   }
 
   public synchronized void setContextWindowTokensIfUnset(long tokens) {
@@ -95,7 +99,7 @@ public class LlmUsageAccumulator {
     private long eligibleCachedTokens;
     private long latencyMs;
 
-    private void add(LlmCallRecord record, long minCacheableTokens) {
+    private void add(LlmCallRecord record, long minCacheableTokens, boolean trackContextUsage) {
       calls++;
       latencyMs += Math.max(0L, record.latencyMs());
       LlmUsage usage = record.usage();
@@ -108,7 +112,9 @@ public class LlmUsageAccumulator {
       cacheCreationTokens += usage.cacheCreationTokens();
       completionTokens += usage.completionTokens();
       reasoningTokens += usage.reasoningTokens();
-      maxPromptTokens = Math.max(maxPromptTokens, usage.promptTokens());
+      if (trackContextUsage) {
+        maxPromptTokens = Math.max(maxPromptTokens, usage.promptTokens());
+      }
       if (record.estimatedPromptTokens() > 0) {
         estimatedPromptTokens += record.estimatedPromptTokens();
         estimatedActualPromptTokens += usage.promptTokens();
@@ -152,7 +158,7 @@ public class LlmUsageAccumulator {
     }
   }
 
-  static double ratio(long numerator, long denominator) {
+  public static double ratio(long numerator, long denominator) {
     if (denominator <= 0) {
       return 0D;
     }

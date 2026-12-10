@@ -47,7 +47,7 @@ export function usageFootnote(summary) {
     parts.push(`建缓存 ${formatTokens(summary.cacheCreationTokens)}`)
   }
   parts.push(`输出 ${formatTokens(summary.completionTokens)}`)
-  if (Number(summary.contextWindowTokens) > 0) {
+  if (Number(summary.contextWindowTokens) > 0 && Number(summary.maxPromptTokens) > 0) {
     parts.push(`上下文 ${formatRate(summary.contextUsage)}`)
   }
   parts.push(`${calls} 次调用`)
@@ -110,7 +110,13 @@ export function addTurnUsage(total, turn) {
   merged.cacheHitRate = merged.promptTokens > 0
     ? Math.round((merged.cachedTokens / merged.promptTokens) * 10000) / 10000
     : 0
-  for (const field of ['maxPromptTokens', 'contextWindowTokens', 'contextUsage', 'cacheHitPriceRatio', 'cacheCreationPriceRatio', 'minCacheableTokens']) {
+  const hasTurnContext = Number(turn.reportedCalls) > 0 && Number(turn.maxPromptTokens) > 0
+  if (hasTurnContext || !base) {
+    for (const field of ['maxPromptTokens', 'contextWindowTokens', 'contextUsage']) {
+      merged[field] = turn[field]
+    }
+  }
+  for (const field of ['cacheHitPriceRatio', 'cacheCreationPriceRatio', 'minCacheableTokens']) {
     merged[field] = turn[field]
   }
   merged.scenes = null
@@ -128,7 +134,8 @@ export function usageStatus(summary) {
   const reported = Number(summary.reportedCalls) > 0
   const prompt = Number(summary.promptTokens) || 0
   const total = prompt + (Number(summary.completionTokens) || 0)
-  const hasContext = reported && Number(summary.contextWindowTokens) > 0
+  const hasContext =
+    reported && Number(summary.contextWindowTokens) > 0 && Number(summary.maxPromptTokens) > 0
   const turns = Number(summary.turns) || 1
   const status = {
     reported,
