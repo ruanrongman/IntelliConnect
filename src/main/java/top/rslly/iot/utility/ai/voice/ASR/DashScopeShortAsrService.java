@@ -112,7 +112,8 @@ public class DashScopeShortAsrService implements AsrService {
           Gson gson = new GsonBuilder().setPrettyPrinting().create();
           String jsonStr = gson.toJson(gson.fromJson(reader, JsonObject.class));
           JSONObject jsonObject = JSON.parseObject(jsonStr);
-          JSONArray transcripts = jsonObject == null ? null : jsonObject.getJSONArray("transcripts");
+          JSONArray transcripts =
+              jsonObject == null ? null : jsonObject.getJSONArray("transcripts");
           if (transcripts == null || transcripts.isEmpty()) {
             return "语音识别失败";
           }
@@ -179,7 +180,7 @@ public class DashScopeShortAsrService implements AsrService {
         ? "https://dashscope.aliyuncs.com/api/v1"
         : Constants.baseHttpApiUrl.replaceAll("/+$", "");
     HttpRequest request = HttpRequest.newBuilder(
-            URI.create(baseUrl + "/services/aigc/multimodal-generation/generation"))
+        URI.create(baseUrl + "/services/aigc/multimodal-generation/generation"))
         .timeout(Duration.ofSeconds(15))
         .header("Authorization", "Bearer " + apiKey)
         .header("Content-Type", "application/json")

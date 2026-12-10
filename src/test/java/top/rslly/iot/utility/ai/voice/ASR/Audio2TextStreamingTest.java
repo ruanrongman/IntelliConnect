@@ -73,7 +73,8 @@ class Audio2TextStreamingTest {
     assertEquals("Xin chào.", DashScopeShortAsrService.readShortTranscript(
         "{\"output\":{\"sentence\":{\"text\":\"Xin chào.\"}}}"));
     assertEquals("", DashScopeShortAsrService.readShortTranscript("{\"output\":{}}"));
-    assertEquals("", DashScopeShortAsrService.readShortTranscript("{\"output\":{\"sentence\":{}}}"));
+    assertEquals("",
+        DashScopeShortAsrService.readShortTranscript("{\"output\":{\"sentence\":{}}}"));
     assertEquals("", DashScopeShortAsrService.readShortTranscript(""));
     assertEquals("", DashScopeShortAsrService.readShortTranscript(null));
     assertTrue(DashScopeShortAsrService.isRateLimitError(
