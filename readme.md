@@ -55,7 +55,7 @@ mysql,redis,emqx和influxdb环境，安装详情请看官方文档。
 * 安装EMQX集群,并配置好exhook，本项目使用exhook作为mqtt消息的处理器
 * 安装java21环境
 * 修改配置文件application.yaml(设置ddl-auto为update模式)
-* java -jar IntelliConnect-1.8-SNAPSHOT.jar
+* java -XX:+UseZGC -XX:+ZGenerational -jar IntelliConnect-1.8-SNAPSHOT.jar
 
 ## 功能模块 
 

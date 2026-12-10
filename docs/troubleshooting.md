@@ -219,10 +219,12 @@ spring:
 - 优化缓存配置
 - 定期清理临时文件
 
-**JVM 配置示例**:
+**JVM 配置示例（JDK 21 推荐分代 ZGC，降低实时语音链路 GC 停顿）**:
 ```bash
-JAVA_OPTS="-Xms2g -Xmx4g -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+JAVA_OPTS="-Xms4g -Xmx4g -XX:+UseZGC -XX:+ZGenerational -XX:+AlwaysPreTouch -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=./logs/heapdump.hprof -Xlog:gc*,gc+stats=info:file=./logs/gc.log:time,uptime,level,tags:filecount=5,filesize=50m"
 ```
+- 实时语音场景下建议始终启用分代 ZGC（`-XX:+UseZGC -XX:+ZGenerational`），将 STW 停顿控制在 1 ms 以内，避免 G1 停顿引发音频卡顿。
+- 建议 `-Xmx` 至少为峰值活跃堆的 1.5–2 倍并预留足够 CPU 余量；若 GC 日志中出现 `Allocation Stall`，需调大堆上限或降低单节点并发。
 
 ## 监控与诊断
 
