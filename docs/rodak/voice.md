@@ -2,6 +2,24 @@
 
 `rodak-realtime-voice/v1` 在同一条 WebSocket 上用 JSON 文本帧发送控制事件，用二进制帧传送 Opus 音频。普通会话由设备发起，语音识别、智能体调用和语音合成使用设备绑定产品的配置。[设备绑定与鉴权](binding.md)
 
+## 百炼小语种验收
+
+泰语、越南语、印尼语、马来语、菲律宾语等可以选产品 ASR 的 `dashscope` 测流式转写。尼泊尔语、马拉雅拉姆语、波斯语等可以选 `dashscope-short`，在一句话录完后识别。产品角色应选择同语种的 Qwen Audio 3.1 系统音色。上线范围按所选 ASR 模型和 TTS 音色的共同覆盖及实测结果确定。[百炼 ASR 模型语种](https://help.aliyun.com/zh/model-studio/asr-model/) · [百炼 TTS 系统音色](https://help.aliyun.com/zh/model-studio/qwen-audio-tts-voice-list)
+
+本地准备一段母语者录音，转换成 16 kHz、单声道、16 位小端裸 PCM。从安全的本地环境变量读取 `DASHSCOPE_API_KEY`。使用独立业务空间时，设置 `AI_DASHSCOPE_SDK_BASE_URL` 为对应 HTTPS 根地址，省略 `/api/v1` 路径。以下是泰语流式示例。
+
+```powershell
+ffmpeg -i .\thai.wav -ar 16000 -ac 1 -f s16le .\thai.pcm
+$env:BAILIAN_SMOKE_PCM = '.\thai.pcm'
+$env:BAILIAN_SMOKE_ASR = 'stream'
+$env:BAILIAN_SMOKE_EXPECTED = 'สวัสดี'
+$env:BAILIAN_SMOKE_TEXT = 'สวัสดี วันนี้เป็นอย่างไรบ้าง'
+$env:BAILIAN_SMOKE_VOICE = 'qwen-audio-3.1-tts-flash-sailom_th'
+.\mvnw.cmd '-Ddashscope.voice.smoke=true' '-Dtest=DashScopeMultilingualSmokeTest' test
+```
+
+将上述环境变量替换为目标语种的录音、预期转写片段、合成文本和音色。验收尼泊尔语时，使用 `short` 和音色 `qwen-audio-3.1-tts-flash-kiran_ne`。测试通过后，从 `target/dashscope-voice-smoke/` 试听 MP3，并在实际设备上重复同一轮对话，核对完整转写、回复语言和设备发音。每个语种都应保留一次独立验收结果。
+
 ## 连接和协商
 
 设备从 Bootstrap 或设备凭据响应的 `realtimeVoice.endpoint` 取得地址。生产部署使用 WSS。WebSocket Upgrade 请求需要以下请求头。

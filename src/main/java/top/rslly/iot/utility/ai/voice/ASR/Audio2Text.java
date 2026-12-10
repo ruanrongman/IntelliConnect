@@ -63,9 +63,11 @@ import java.util.concurrent.atomic.AtomicReference;
 @Component
 @Slf4j
 public class Audio2Text implements AsrService, StreamingAsrService {
-  static final String STREAMING_MODEL = "qwen-audio-3.0-asr-flash-streaming";
+  static final String STREAMING_MODEL = "qwen-audio-3.1-asr-flash-streaming";
+  static final String FALLBACK_STREAMING_MODEL = "qwen-audio-3.0-asr-flash-streaming";
   private static final int STREAMING_QUEUE_CAPACITY = 1024;
-  private static final StreamCommand FINISH_COMMAND = new StreamCommand(null, true);
+  private static final StreamCommand FINISH_COMMAND = new StreamCommand(null, true, false);
+  private static final StreamCommand FALLBACK_COMMAND = new StreamCommand(null, false, true);
 
   private String apiKey;
   private volatile Semaphore realtimeSemaphore = new Semaphore(20, true);
@@ -253,9 +255,13 @@ public class Audio2Text implements AsrService, StreamingAsrService {
   }
 
   RecognitionParam buildStreamingParam() {
+    return buildStreamingParam(STREAMING_MODEL);
+  }
+
+  RecognitionParam buildStreamingParam(String model) {
     return RecognitionParam.builder()
         .apiKey(apiKey)
-        .model(STREAMING_MODEL)
+        .model(model)
         .format("pcm")
         .sampleRate(16000)
         .build();
@@ -314,17 +320,21 @@ public class Audio2Text implements AsrService, StreamingAsrService {
     }
   }
 
-  private record StreamCommand(byte[] pcmData, boolean finish) {}
+  private record StreamCommand(byte[] pcmData, boolean finish, boolean fallback) {}
 
   private final class DashScopeStreamingSession implements StreamingAsrSession {
     private final String sessionId;
     private final long finalTimeoutMs;
     private final ArrayBlockingQueue<StreamCommand> commands =
-        new ArrayBlockingQueue<>(STREAMING_QUEUE_CAPACITY);
+        new ArrayBlockingQueue<>(STREAMING_QUEUE_CAPACITY + 2);
     private final CompletableFuture<String> result = new CompletableFuture<>();
     private final AtomicBoolean finishRequested = new AtomicBoolean(false);
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final AtomicBoolean permitHeld = new AtomicBoolean(false);
+    private final AtomicBoolean fallbackTriggered = new AtomicBoolean(false);
+    private final java.util.concurrent.atomic.AtomicInteger activeAttempt =
+        new java.util.concurrent.atomic.AtomicInteger(0);
+    private final AtomicReference<Throwable> fallbackCause = new AtomicReference<>();
     private final AtomicReference<String> latestText = new AtomicReference<>("");
     private final StringBuilder finalText = new StringBuilder();
     private volatile Semaphore acquiredSemaphore;
@@ -351,7 +361,11 @@ public class Audio2Text implements AsrService, StreamingAsrService {
       if (finishRequested.get() || cancelled.get() || result.isDone()) {
         return false;
       }
-      boolean accepted = commands.offer(new StreamCommand(pcmData.clone(), false));
+      if (commands.size() >= STREAMING_QUEUE_CAPACITY) {
+        fail(new IllegalStateException("DashScope流式音频队列已满"));
+        return false;
+      }
+      boolean accepted = commands.offer(new StreamCommand(pcmData.clone(), false, false));
       if (!accepted) {
         fail(new IllegalStateException("DashScope流式音频队列已满"));
       }
@@ -380,6 +394,8 @@ public class Audio2Text implements AsrService, StreamingAsrService {
     }
 
     private void runSender() {
+      List<byte[]> sentFrames = new ArrayList<>();
+      boolean stopSent = false;
       try {
         Semaphore semaphore = realtimeSemaphore;
         acquiredSemaphore = semaphore;
@@ -394,16 +410,41 @@ public class Audio2Text implements AsrService, StreamingAsrService {
           return;
         }
 
-        StreamingRecognizer currentRecognizer = streamingRecognizerFactory.create();
-        recognizer = currentRecognizer;
-        currentRecognizer.start(buildStreamingParam(), createStreamingCallback());
+        StreamingRecognizer currentRecognizer = startPrimaryOrFallback(sentFrames, false);
         while (!cancelled.get() && !result.isDone()) {
           StreamCommand command = commands.take();
-          if (command.finish()) {
-            currentRecognizer.stop();
-            return;
+          if (command.fallback()) {
+            currentRecognizer = switchToFallback(currentRecognizer, fallbackCause.get(), sentFrames,
+                stopSent);
+            if (stopSent) {
+              return;
+            }
+            continue;
           }
-          currentRecognizer.sendAudioFrame(ByteBuffer.wrap(command.pcmData()));
+          try {
+            if (command.finish()) {
+              stopSent = true;
+              currentRecognizer.stop();
+              if (activeAttempt.get() > 0) {
+                return;
+              }
+              continue;
+            }
+            if (activeAttempt.get() == 0 && sentFrames.size() < STREAMING_QUEUE_CAPACITY) {
+              sentFrames.add(command.pcmData());
+            }
+            currentRecognizer.sendAudioFrame(ByteBuffer.wrap(command.pcmData()));
+          } catch (Exception e) {
+            if (activeAttempt.get() == 0 && fallbackTriggered.compareAndSet(false, true)
+                && !cancelled.get() && !result.isDone()) {
+              currentRecognizer = switchToFallback(currentRecognizer, e, sentFrames, stopSent);
+              if (stopSent) {
+                return;
+              }
+              continue;
+            }
+            throw e;
+          }
         }
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
@@ -415,12 +456,56 @@ public class Audio2Text implements AsrService, StreamingAsrService {
       }
     }
 
-    private ResultCallback<RecognitionResult> createStreamingCallback() {
+    private StreamingRecognizer startPrimaryOrFallback(List<byte[]> sentFrames, boolean stopSent) {
+      StreamingRecognizer primary = streamingRecognizerFactory.create();
+      recognizer = primary;
+      try {
+        primary.start(buildStreamingParam(STREAMING_MODEL), createStreamingCallback(0));
+        return primary;
+      } catch (Exception e) {
+        if (!cancelled.get() && !result.isDone() && fallbackTriggered.compareAndSet(false, true)) {
+          return switchToFallback(primary, e, sentFrames, stopSent);
+        }
+        throw e;
+      }
+    }
+
+    private StreamingRecognizer switchToFallback(StreamingRecognizer failedRecognizer,
+        Throwable cause, List<byte[]> sentFrames, boolean stopSent) {
+      log.warn("DashScope流式ASR({})异常，自动回退至{}: sessionId={}, error={}",
+          STREAMING_MODEL, FALLBACK_STREAMING_MODEL, sessionId,
+          cause == null ? "unknown" : cause.getMessage());
+      if (failedRecognizer != null) {
+        failedRecognizer.close();
+      }
+      activeAttempt.set(1);
+      synchronized (finalText) {
+        finalText.setLength(0);
+      }
+      latestText.set("");
+
+      StreamingRecognizer fallbackRecognizer = streamingRecognizerFactory.create();
+      recognizer = fallbackRecognizer;
+      fallbackRecognizer.start(buildStreamingParam(FALLBACK_STREAMING_MODEL),
+          createStreamingCallback(1));
+      for (byte[] frame : sentFrames) {
+        if (cancelled.get() || result.isDone()) {
+          return fallbackRecognizer;
+        }
+        fallbackRecognizer.sendAudioFrame(ByteBuffer.wrap(frame));
+      }
+      if (stopSent && !cancelled.get() && !result.isDone()) {
+        fallbackRecognizer.stop();
+      }
+      return fallbackRecognizer;
+    }
+
+    private ResultCallback<RecognitionResult> createStreamingCallback(int attempt) {
       return new ResultCallback<RecognitionResult>() {
         @Override
         public void onEvent(RecognitionResult recognitionResult) {
-          if (recognitionResult == null || recognitionResult.getSentence() == null
-              || result.isDone()) {
+          if (attempt != activeAttempt.get() || recognitionResult == null
+              || recognitionResult.getSentence() == null || result.isDone()) {
             return;
           }
           String text = recognitionResult.getSentence().getText();
@@ -441,6 +526,9 @@ public class Audio2Text implements AsrService, StreamingAsrService {
 
         @Override
         public void onComplete() {
+          if (attempt != activeAttempt.get()) {
+            return;
+          }
           String completedText;
           synchronized (finalText) {
             completedText = finalText.length() > 0 ? finalText.toString() : latestText.get();
@@ -450,9 +538,21 @@ public class Audio2Text implements AsrService, StreamingAsrService {
 
         @Override
         public void onError(Exception error) {
-          fail(error == null
+          if (attempt != activeAttempt.get()) {
+            return;
+          }
+          Exception actualError = error == null
               ? new IllegalStateException("DashScope流式识别返回未知错误")
-              : error);
+              : error;
+          if (attempt == 0 && !cancelled.get() && !result.isDone()
+              && fallbackTriggered.compareAndSet(false, true)) {
+            fallbackCause.set(actualError);
+            if (!commands.offer(FALLBACK_COMMAND)) {
+              fail(actualError);
+            }
+            return;
+          }
+          fail(actualError);
         }
       };
     }

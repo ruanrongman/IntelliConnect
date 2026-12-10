@@ -73,6 +73,7 @@ const options = ref([]);
 // ASR服务选项
 const asrOptions = ref([
   { value: 'dashscope', label: 'DashScope (阿里云)' },
+  { value: 'dashscope-short', label: '百炼短录音识别（扩展语种）' },
   { value: 'funasr', label: 'FunASR' }
 ])
 

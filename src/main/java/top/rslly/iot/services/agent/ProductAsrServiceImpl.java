@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import top.rslly.iot.dao.*;
 import top.rslly.iot.models.ProductAsrEntity;
+import top.rslly.iot.utility.ai.voice.ASR.AsrServiceFactory;
 import top.rslly.iot.models.ProductEntity;
 import top.rslly.iot.models.WxUserEntity;
 import top.rslly.iot.param.request.ProductAsrParam;
@@ -131,7 +132,8 @@ public class ProductAsrServiceImpl implements ProductAsrService {
     if (!productAsrRepository.findAllByProductId(param.getProductId()).isEmpty()) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
-    if (!param.getAsrName().equals("dashscope") && !param.getAsrName().equals("funasr")) {
+    if (!param.getAsrName().equals("dashscope") && !param.getAsrName().equals("funasr")
+        && !AsrServiceFactory.DASHSCOPE_SHORT.equals(param.getAsrName())) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
     if (!param.getProviderName().equals("default")) {
@@ -152,7 +154,8 @@ public class ProductAsrServiceImpl implements ProductAsrService {
     if (productAsrEntityList.isEmpty()) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
-    if (!param.getAsrName().equals("dashscope") && !param.getAsrName().equals("funasr")) {
+    if (!param.getAsrName().equals("dashscope") && !param.getAsrName().equals("funasr")
+        && !AsrServiceFactory.DASHSCOPE_SHORT.equals(param.getAsrName())) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
     if (!param.getProviderName().equals("default")) {

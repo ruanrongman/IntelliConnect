@@ -111,6 +111,7 @@ const router = useRouter()
 // ASR服务选项
 const asrOptions = ref([
   { value: 'dashscope', label: 'DashScope (阿里云)' },
+  { value: 'dashscope-short', label: '百炼短录音识别（扩展语种）' },
   { value: 'funasr', label: 'FunASR' }
 ])
 
@@ -122,6 +123,7 @@ const providerOptions = ref([
 // ASR名称显示映射
 const asrDisplayMap = {
   'dashscope': 'DashScope (阿里云)',
+  'dashscope-short': '百炼短录音识别（扩展语种）',
   'funasr': 'FunASR'
 }
 
