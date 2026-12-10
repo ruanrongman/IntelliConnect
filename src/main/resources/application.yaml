@@ -159,8 +159,20 @@ ota:
     version: 1.9.2
     control-url: control.rslly.top
 rag:
+  # 向量库类型：qdrant（推荐，高并发 Rust 引擎）或 chroma（兼容旧部署）
+  vector_store: qdrant
   embedding_modelName: bge-small-zh-v1.5-quantized
+  # 仅当 rag.vector_store=chroma 时使用
   knowledge_chat_embeddingStore_url: http://localhost:8000
+  qdrant:
+    host: localhost
+    # Qdrant gRPC 端口（REST 管理与迁移脚本默认使用 6333）
+    port: 6334
+    api-key:
+    use-tls: false
+    collection-name: knowledge_chat
+    payload-text-key: text_segment
+    auto-create-collection: true
 weather:
   # 高德天气配置
   amap-key: XXX
