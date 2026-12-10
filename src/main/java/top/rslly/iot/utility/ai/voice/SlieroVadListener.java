@@ -81,7 +81,7 @@ public class SlieroVadListener {
     }
   }
 
-  private String loadModelFromResources() throws IOException {
+  private static String loadModelFromResources() throws IOException {
     if (cachedModelPath != null) {
       return cachedModelPath;
     }
@@ -89,7 +89,7 @@ public class SlieroVadListener {
       if (cachedModelPath != null) {
         return cachedModelPath;
       }
-      try (InputStream is = getClass().getResourceAsStream(MODEL_PATH)) {
+      try (InputStream is = SlieroVadListener.class.getResourceAsStream(MODEL_PATH)) {
         if (is == null) {
           throw new IOException("VAD model not found in resources: " + MODEL_PATH);
         }
@@ -168,6 +168,27 @@ public class SlieroVadListener {
 
   public boolean isReady() {
     return !stop.get() && vadDetector != null;
+  }
+
+  public static boolean warmUp() {
+    long startMs = System.currentTimeMillis();
+    try {
+      String modelPath = loadModelFromResources();
+      int poolSize = SlieroVadOnnxModel.warmUp(modelPath);
+      SlieroVadDetector detector = new SlieroVadDetector(modelPath, START_THRESHOLD, END_THRESHOLD,
+          SAMPLE_RATE, MIN_SILENCE_DURATION_MS, SPEECH_PAD_MS);
+      try {
+        detector.apply(new byte[512 * 2], true, 0);
+      } finally {
+        detector.close();
+      }
+      log.info("Silero VAD 预热完成: poolSize={}, elapsed={}ms",
+          poolSize, System.currentTimeMillis() - startMs);
+      return true;
+    } catch (Exception e) {
+      log.warn("Silero VAD 预热失败，将在首个会话连接时重试: {}", e.getMessage());
+      return false;
+    }
   }
 
   public static void destroySharedResources() {

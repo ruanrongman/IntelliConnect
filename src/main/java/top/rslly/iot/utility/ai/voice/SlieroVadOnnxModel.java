@@ -53,6 +53,12 @@ public class SlieroVadOnnxModel {
     closed = false;
   }
 
+  public static int warmUp(String modelPath) throws OrtException {
+    initializeSharedSessionPool(modelPath);
+    SessionRunner[] pool = sharedSessionPool;
+    return pool == null ? 0 : pool.length;
+  }
+
   private static void initializeSharedSessionPool(String modelPath) throws OrtException {
     if (sharedSessionPool != null) {
       return;

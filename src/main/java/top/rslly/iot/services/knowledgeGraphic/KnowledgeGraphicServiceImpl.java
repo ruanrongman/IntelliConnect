@@ -51,6 +51,10 @@ import top.rslly.iot.utility.result.ResultTool;
 import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.stream.Collector;
 import java.util.stream.Collectors;
@@ -84,14 +88,30 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
    * Per-turn prompt injection. Chroma score is (1 + cosine) / 2; with bge-small-zh unrelated chat
    * scored up to 0.77 and relevant questions from 0.79, so 0.6 (cosine 0.2) matched everything.
    */
+  @Value("${ai.knowledge_graphic.query.enabled:true}")
+  private boolean queryEnabled = true;
+  @Value("${ai.knowledge_graphic.query.node-exists-cache-ms:30000}")
+  private long nodeExistsCacheMs = 30_000L;
+  @Value("${ai.knowledge_graphic.query.circuit-breaker.failure-threshold:3}")
+  private int circuitBreakerFailureThreshold = 3;
+  @Value("${ai.knowledge_graphic.query.circuit-breaker.open-duration-ms:30000}")
+  private long circuitBreakerOpenDurationMs = 30_000L;
   @Value("${ai.knowledge_graphic.query.min-score:0.78}")
-  private double contextMinScore;
+  private double contextMinScore = 0.78D;
   @Value("${ai.knowledge_graphic.query.max-depth:1}")
-  private int contextMaxDepth;
+  private int contextMaxDepth = 1;
   @Value("${ai.knowledge_graphic.query.max-neighbors:10}")
-  private int contextMaxNeighbors;
+  private int contextMaxNeighbors = 10;
   @Value("${ai.knowledge_graphic.query.max-chars:1500}")
-  private int contextMaxChars;
+  private int contextMaxChars = 1500;
+
+  private record NodePresenceEntry(boolean hasNodes, long expiresAtMs) {}
+
+  private final ConcurrentHashMap<Integer, NodePresenceEntry> productHasNodesCache =
+      new ConcurrentHashMap<>();
+  private final AtomicInteger consecutiveRetrievalFailures = new AtomicInteger(0);
+  private final AtomicLong circuitOpenUntilMs = new AtomicLong(0L);
+  private final AtomicBoolean halfOpenProbeInFlight = new AtomicBoolean(false);
 
   @Autowired
   private UserConfigRepository userConfigRepository;
@@ -163,6 +183,9 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
   }
 
   public String queryKnowledgeGraphic(String query, int productId) {
+    if (!queryEnabled) {
+      return null;
+    }
     KnowledgeGraphicContextQuery.Limits limits = contextQueryLimits(productId);
     List<KnowledgeGraphicNodeEntity> matchedNodes =
         matchNodes(query, productId, limits.minScore());
@@ -214,6 +237,24 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
   /** @return null when retrieval itself failed, empty when nothing passed {@code minScore} */
   private List<KnowledgeGraphicNodeEntity> matchNodes(String query, int productId,
       double minScore) {
+    if (!hasKnowledgeNodes(productId)) {
+      return Collections.emptyList();
+    }
+    boolean halfOpenProbe = false;
+    long now = System.currentTimeMillis();
+    long openUntil = circuitOpenUntilMs.get();
+    if (openUntil > 0L) {
+      if (now < openUntil) {
+        log.debug("queryKnowledgeGraphic circuit open, skip productId={}, remainingMs={}",
+            productId, openUntil - now);
+        return null;
+      }
+      if (!halfOpenProbeInFlight.compareAndSet(false, true)) {
+        log.debug("queryKnowledgeGraphic half-open probe in flight, skip productId={}", productId);
+        return null;
+      }
+      halfOpenProbe = true;
+    }
     List<EmbeddingMatch<TextSegment>> matches;
     try {
       Filter filterByProductId = metadataKey("kgProductId").isEqualTo(String.valueOf(productId));
@@ -225,10 +266,14 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
           .maxResults(QUERY_MAX_MATCHES)
           .build();
       matches = embeddingStore.search(searchResult).matches();
+      recordRetrievalSuccess(halfOpenProbe);
     } catch (Exception e) {
-      log.warn("queryKnowledgeGraphic degraded, productId={}, query={}, reason={}",
-          productId, safeQueryLog(query), e.getMessage());
+      recordRetrievalFailure(productId, query, e, halfOpenProbe);
       return null;
+    } finally {
+      if (halfOpenProbe) {
+        halfOpenProbeInFlight.set(false);
+      }
     }
     List<KnowledgeGraphicNodeEntity> nodes = new ArrayList<>();
     for (EmbeddingMatch<TextSegment> match : matches) {
@@ -243,6 +288,53 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
       }
     }
     return nodes;
+  }
+
+  private boolean hasKnowledgeNodes(int productId) {
+    if (knowledgeGraphicNodeRepository == null) {
+      return true;
+    }
+    long now = System.currentTimeMillis();
+    if (nodeExistsCacheMs > 0L) {
+      NodePresenceEntry cached = productHasNodesCache.get(productId);
+      if (cached != null && now < cached.expiresAtMs()) {
+        return cached.hasNodes();
+      }
+    }
+    boolean exists = knowledgeGraphicNodeRepository.existsByProductId(productId);
+    if (nodeExistsCacheMs > 0L) {
+      productHasNodesCache.put(productId, new NodePresenceEntry(exists, now + nodeExistsCacheMs));
+    }
+    return exists;
+  }
+
+  void invalidateProductNodeCache(int productId) {
+    productHasNodesCache.remove(productId);
+  }
+
+  private void recordRetrievalSuccess(boolean halfOpenProbe) {
+    int prevFailures = consecutiveRetrievalFailures.getAndSet(0);
+    long prevOpenUntil = circuitOpenUntilMs.getAndSet(0L);
+    if (halfOpenProbe || prevOpenUntil > 0L || prevFailures > 0) {
+      log.info("queryKnowledgeGraphic circuit recovered");
+    }
+  }
+
+  private void recordRetrievalFailure(int productId, String query, Exception e,
+      boolean halfOpenProbe) {
+    int threshold = Math.max(1, circuitBreakerFailureThreshold);
+    long openDuration = Math.max(0L, circuitBreakerOpenDurationMs);
+    int failures = consecutiveRetrievalFailures.incrementAndGet();
+    if (openDuration > 0L && (halfOpenProbe || failures >= threshold)) {
+      long openUntil = System.currentTimeMillis() + openDuration;
+      circuitOpenUntilMs.set(openUntil);
+      log.warn("queryKnowledgeGraphic circuit opened for {}ms after {} failure(s), productId={}, "
+          + "query={}, reason={}", openDuration, failures, productId, safeQueryLog(query),
+          e.getMessage());
+    } else {
+      log.warn("queryKnowledgeGraphic degraded, productId={}, query={}, reason={}",
+          productId, safeQueryLog(query), e.getMessage());
+    }
   }
 
   KnowledgeGraphicContextQuery.Limits contextQueryLimits(int productId) {
@@ -335,6 +427,7 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
 
   @Async("taskExecutor")
   public void updateKnowledgeGraphicNodeEmbedding(KnowledgeGraphicNodeEntity node) {
+    invalidateProductNodeCache(node.getProductId());
     Filter filterNodeId = metadataKey("kgNodeId").isEqualTo(String.valueOf(node.getId()));
     Filter filterProductId =
         metadataKey("kgProductId").isEqualTo(String.valueOf(node.getProductId())).and(filterNodeId);
@@ -509,6 +602,7 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
     KnowledgeGraphicNodeEntity nodeDb = knowledgeGraphicNodeRepository.save(node);
+    invalidateProductNodeCache(nodeDb.getProductId());
     this.updateKnowledgeGraphicNodeEmbedding(nodeDb);
     return ResultTool.success();
   }
@@ -694,6 +788,7 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
     knowledgeGraphicNodeRepository.delete(node);
+    invalidateProductNodeCache(node.getProductId());
     // Relation must with from and to, whatever witch of them was deleted, the relation must be
     // deleted.
     knowledgeGraphicRelationRepository.deleteAllByFrom(node.getId());
@@ -712,6 +807,7 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
     knowledgeGraphicNodeRepository.delete(node);
+    invalidateProductNodeCache(productId);
     knowledgeGraphicRelationRepository.deleteAllByFrom(node.getId());
     knowledgeGraphicRelationRepository.deleteAllByTo(node.getId());
     knowledgeGraphicAttributeRepository.deleteByBelong(node.getId());
@@ -727,6 +823,7 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
     knowledgeGraphicNodeRepository.deleteById(id);
+    invalidateProductNodeCache(node.getProductId());
     knowledgeGraphicRelationRepository.deleteAllByFrom(id);
     knowledgeGraphicRelationRepository.deleteAllByTo(id);
     knowledgeGraphicAttributeRepository.deleteByBelong(id);
@@ -739,6 +836,7 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
   public JsonResult<?> deleteNodes(int productId) {
     List<KnowledgeGraphicNodeEntity> nodes =
         knowledgeGraphicNodeRepository.findAllByProductId(productId);
+    invalidateProductNodeCache(productId);
     if (nodes.isEmpty()) {
       this.deleteKnowledgeGraphicNodesEmbedding(productId);
       return ResultTool.success();
