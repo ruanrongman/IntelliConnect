@@ -41,6 +41,7 @@ import top.rslly.iot.utility.ai.llm.FunctionStreamHandler;
 import top.rslly.iot.utility.ai.llm.FunctionToolCallMessage;
 import top.rslly.iot.utility.ai.llm.FunctionToolResultMessage;
 import top.rslly.iot.utility.ai.llm.FunctionToolSpec;
+import top.rslly.iot.utility.ai.llm.usage.LlmUsageContext;
 import top.rslly.iot.utility.ai.prompts.AgentTaskContextPrompt;
 import top.rslly.iot.utility.ai.prompts.ReactPrompt;
 import top.rslly.iot.utility.ai.tools.BaseTool;
@@ -156,7 +157,7 @@ public class Agent implements BaseTool<String> {
           if (queue != null)
             queue.add(event);
         }, functionTimeoutSeconds, agentTaskContextPrompt);
-    try {
+    try (LlmUsageContext.Scope ignored = LlmUsageContext.isolateContext()) {
       return runTask(question, globalMessage, context);
     } catch (CancellationException e) {
       return "操作已取消";
