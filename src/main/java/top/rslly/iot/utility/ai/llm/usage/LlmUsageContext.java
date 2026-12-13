@@ -35,7 +35,12 @@ public final class LlmUsageContext {
 
   private LlmUsageContext() {}
 
-  public record Frame(Integer productId, String chatId, List<LlmUsageAccumulator> accumulators) {}
+  public record Frame(Integer productId, String chatId, List<LlmUsageAccumulator> accumulators,
+      boolean trackContextUsage) {
+    public Frame(Integer productId, String chatId, List<LlmUsageAccumulator> accumulators) {
+      this(productId, chatId, accumulators, true);
+    }
+  }
 
   /**
    * Opens a nested scope. Null arguments inherit the enclosing scope's values; a non-null
@@ -53,7 +58,24 @@ public final class LlmUsageContext {
     Integer resolvedProductId =
         productId != null ? productId : parent == null ? null : parent.productId();
     String resolvedChatId = chatId != null ? chatId : parent == null ? null : parent.chatId();
-    CURRENT.set(new Frame(resolvedProductId, resolvedChatId, List.copyOf(accumulators)));
+    boolean trackContextUsage =
+        parent == null || parent.accumulators().isEmpty() || parent.trackContextUsage();
+    CURRENT.set(new Frame(resolvedProductId, resolvedChatId, List.copyOf(accumulators),
+        trackContextUsage));
+    return new Scope(parent);
+  }
+
+  /**
+   * Opens a nested scope for a sub-agent or local task context. Calls still contribute to the
+   * enclosing accumulators' token totals and scene breakdown, but do not update the enclosing
+   * conversation's {@code maxPromptTokens} or {@code contextUsage}.
+   */
+  public static Scope isolateContext() {
+    Frame parent = CURRENT.get();
+    if (parent == null) {
+      return new Scope(null);
+    }
+    CURRENT.set(new Frame(parent.productId(), parent.chatId(), parent.accumulators(), false));
     return new Scope(parent);
   }
 
@@ -70,6 +92,28 @@ public final class LlmUsageContext {
     return () -> {
       Frame previous = CURRENT.get();
       CURRENT.set(captured);
+      try {
+        task.run();
+      } finally {
+        restore(previous);
+      }
+    };
+  }
+
+  /**
+   * Propagates only product/chat attribution (without parent turn accumulators) for fire-and-forget
+   * background tasks, so diagnostic logs keep attribution without racing with or polluting the
+   * caller's turn summary.
+   */
+  public static Runnable wrapDetached(Runnable task) {
+    Frame captured = CURRENT.get();
+    if (captured == null || task == null) {
+      return task;
+    }
+    Frame detached = new Frame(captured.productId(), captured.chatId(), List.of(), false);
+    return () -> {
+      Frame previous = CURRENT.get();
+      CURRENT.set(detached);
       try {
         task.run();
       } finally {

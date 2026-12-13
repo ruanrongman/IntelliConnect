@@ -44,22 +44,28 @@ public record LlmUsage(long promptTokens, long cachedTokens, long cacheCreationT
     if (usage == null) {
       return null;
     }
-    long prompt = usage._promptTokens().asKnown().orElse(0L);
-    long completion = usage._completionTokens().asKnown().orElse(0L);
+    long prompt = Math.max(0L, usage._promptTokens().asKnown().orElse(0L));
+    long completion = Math.max(0L, usage._completionTokens().asKnown().orElse(0L));
     long cached = 0L;
     long creation = 0L;
     var promptDetails = safe(usage::promptTokensDetails);
     if (promptDetails.isPresent()) {
-      cached = safe(() -> promptDetails.get().cachedTokens()).orElse(0L);
-      creation = readLong(promptDetails.get()._additionalProperties(),
-          "cache_creation_input_tokens");
+      cached = Math.max(0L, safe(() -> promptDetails.get().cachedTokens()).orElse(0L));
+      creation = Math.max(0L, readLong(promptDetails.get()._additionalProperties(),
+          "cache_creation_input_tokens"));
     }
     if (cached == 0L) {
-      cached = readLong(usage._additionalProperties(), "prompt_cache_hit_tokens");
+      cached = Math.max(0L, readLong(usage._additionalProperties(), "prompt_cache_hit_tokens"));
     }
-    long reasoning = safe(usage::completionTokensDetails)
+    if (cached > prompt) {
+      cached = prompt;
+    }
+    if (creation > prompt - cached) {
+      creation = prompt - cached;
+    }
+    long reasoning = Math.max(0L, safe(usage::completionTokensDetails)
         .flatMap(details -> safe(details::reasoningTokens))
-        .orElse(0L);
+        .orElse(0L));
     return new LlmUsage(prompt, cached, creation, completion, reasoning);
   }
 

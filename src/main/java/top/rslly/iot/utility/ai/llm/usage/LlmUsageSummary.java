@@ -78,11 +78,15 @@ public class LlmUsageSummary {
     }
     LlmUsageSummary total = new LlmUsageSummary();
     LlmUsageSummary latest = null;
+    LlmUsageSummary latestWithContext = null;
     for (LlmUsageSummary turn : turns) {
       if (turn == null) {
         continue;
       }
       latest = turn;
+      if (turn.reportedCalls > 0 && turn.maxPromptTokens > 0) {
+        latestWithContext = turn;
+      }
       total.turns++;
       total.calls += turn.calls;
       total.reportedCalls += turn.reportedCalls;
@@ -101,9 +105,10 @@ public class LlmUsageSummary {
       return null;
     }
     total.cacheHitRate = LlmUsageAccumulator.ratio(total.cachedTokens, total.promptTokens);
-    total.maxPromptTokens = latest.maxPromptTokens;
-    total.contextWindowTokens = latest.contextWindowTokens;
-    total.contextUsage = latest.contextUsage;
+    LlmUsageSummary contextSource = latestWithContext != null ? latestWithContext : latest;
+    total.maxPromptTokens = contextSource.maxPromptTokens;
+    total.contextWindowTokens = contextSource.contextWindowTokens;
+    total.contextUsage = contextSource.contextUsage;
     total.cacheHitPriceRatio = latest.cacheHitPriceRatio;
     total.cacheCreationPriceRatio = latest.cacheCreationPriceRatio;
     total.minCacheableTokens = latest.minCacheableTokens;
