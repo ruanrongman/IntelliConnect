@@ -4,6 +4,8 @@
 
 ## 百炼小语种验收
 
+> **对话延迟提示**：`dashscope-short` 需要等整句话录完后才开始识别，用户说完话后可能要等更久才能听到回复。若目标语种同时支持两种模式，建议优先选择流式识别（`dashscope`）。
+
 泰语、越南语、印尼语、马来语、菲律宾语等可以选产品 ASR 的 `dashscope` 测流式转写。尼泊尔语、马拉雅拉姆语、波斯语等可以选 `dashscope-short`，在一句话录完后识别。产品角色应选择同语种的 Qwen Audio 3.1 系统音色。上线范围按所选 ASR 模型和 TTS 音色的共同覆盖及实测结果确定。[百炼 ASR 模型语种](https://help.aliyun.com/zh/model-studio/asr-model/) · [百炼 TTS 系统音色](https://help.aliyun.com/zh/model-studio/qwen-audio-tts-voice-list)
 
 本地准备一段母语者录音，转换成 16 kHz、单声道、16 位小端裸 PCM。从安全的本地环境变量读取 `DASHSCOPE_API_KEY`。使用独立业务空间时，设置 `AI_DASHSCOPE_SDK_BASE_URL` 为对应 HTTPS 根地址，省略 `/api/v1` 路径。以下是泰语流式示例。

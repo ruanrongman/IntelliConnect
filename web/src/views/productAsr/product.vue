@@ -31,6 +31,7 @@
       <a-form-item
         label="ASR服务"
         name="asrName"
+        :extra="getAsrHint(formState.asrName)"
         :rules="[{ required: true, message: 'Please select asrName!' }]"
       >
         <a-select
@@ -66,16 +67,10 @@ import { reactive, ref, toRaw } from 'vue';
 import { message } from 'ant-design-vue';
 import { postProductAsr } from '@/api/productAsr';
 import { getProduct } from '@/api/product';
+import { asrOptions, getAsrHint } from './asrOptions'
 
 const visible = ref(false);
 const options = ref([]);
-
-// ASR服务选项
-const asrOptions = ref([
-  { value: 'dashscope', label: 'DashScope (阿里云)' },
-  { value: 'dashscope-short', label: '百炼短录音识别（扩展语种）' },
-  { value: 'funasr', label: 'FunASR' }
-])
 
 // 提供商选项
 const providerOptions = ref([
