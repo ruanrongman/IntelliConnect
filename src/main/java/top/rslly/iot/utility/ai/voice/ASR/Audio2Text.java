@@ -66,6 +66,8 @@ public class Audio2Text implements AsrService, StreamingAsrService {
   static final String STREAMING_MODEL = "qwen-audio-3.1-asr-flash-streaming";
   static final String FALLBACK_STREAMING_MODEL = "qwen-audio-3.0-asr-flash-streaming";
   private static final int STREAMING_QUEUE_CAPACITY = 1024;
+  // Leave room for one finish and one fallback command when audio frames back up.
+  private static final int CONTROL_COMMAND_CAPACITY = 2;
   private static final StreamCommand FINISH_COMMAND = new StreamCommand(null, true, false);
   private static final StreamCommand FALLBACK_COMMAND = new StreamCommand(null, false, true);
 
@@ -326,7 +328,7 @@ public class Audio2Text implements AsrService, StreamingAsrService {
     private final String sessionId;
     private final long finalTimeoutMs;
     private final ArrayBlockingQueue<StreamCommand> commands =
-        new ArrayBlockingQueue<>(STREAMING_QUEUE_CAPACITY + 2);
+        new ArrayBlockingQueue<>(STREAMING_QUEUE_CAPACITY + CONTROL_COMMAND_CAPACITY);
     private final CompletableFuture<String> result = new CompletableFuture<>();
     private final AtomicBoolean finishRequested = new AtomicBoolean(false);
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
