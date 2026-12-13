@@ -77,9 +77,25 @@ services:
       - "emqx-volume:/opt/emqx/log"
       - "emqx-volume:/opt/emqx/data"
 
+  qdrant:
+    image: qdrant/qdrant:v1.13.4
+    container_name: IntelliConnect-ce-qdrant
+    restart: always
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - "qdrant-volume:/qdrant/storage"
+    environment:
+      - TZ=Asia/Shanghai
+    networks:
+      - emqx-bridge
+
   chromadb:
     image: chromadb/chroma:0.4.24
     container_name: IntelliConnect-ce-chromadb
+    profiles:
+      - legacy-chroma
     restart: always
     ports:
       - "8000:8000"
@@ -112,7 +128,8 @@ volumes:
   redis-volume:
   influxdb-volume:
   emqx-volume:
-  chromadb-volume:  # 新增 ChromaDB 数据卷
+  qdrant-volume:
+  chromadb-volume:  # 旧 ChromaDB 数据卷（使用 --profile legacy-chroma 迁移时保留）
   funasr-volume:
 
 networks:

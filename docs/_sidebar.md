@@ -5,6 +5,7 @@
   - [:gear: API 文档](/api.md#api-文档)
   - [:lock: 安全认证](/security.md#安全与认证)
   - [:floppy_disk: 数据库架构](/database.md#数据库架构)
+  - [:rocket: 向量库迁移（ChromaDB → Qdrant）](/qdrant_migration.md)
   - [:warning: 故障排除](/troubleshooting.md#故障排除与常见问题)
   - [:busts_in_silhouette: 贡献指南](/contributing.md#贡献指南)
   - [:bookmark_tabs: 创建物模型和设备接入](/get_started/create_thingsmodel.md#创建物模型和设备接入)
