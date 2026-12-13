@@ -72,7 +72,7 @@
         placeholder="请选择语音"  
         allowClear  
         show-search
-        :filter-option="filterOption"
+        :filter-option="filterVoiceOption"
       />  
     </a-form-item>  
 
@@ -88,7 +88,7 @@ import { reactive, ref, toRaw } from 'vue';
 import { message } from 'ant-design-vue';  
 import { postProductRole } from '@/api/productRole';  
 import { getProduct } from '@/api/product';  
-import voiceOptionsData from './voiceOptions.js'  // 重命名导入
+import voiceOptionsData, { filterVoiceOption } from './voiceOptions.js'  // 重命名导入
 
 const visible = ref(false);  
 const options = ref([]);  
@@ -137,10 +137,6 @@ const formState = reactive({
   voice: ""
 });  
 
-// 语音选项搜索过滤
-const filterOption = (input, option) => {
-  return option.label.toLowerCase().indexOf(input.toLowerCase()) >= 0;
-};  
 
 const handleSubmit = async () => {
   try {

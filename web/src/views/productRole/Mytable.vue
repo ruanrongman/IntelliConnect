@@ -107,8 +107,8 @@
             >  
               <template #option="{ value, label }">  
                 <div class="voice-option">  
-                  <div class="voice-name">{{ value }}</div>  
-                  <div class="voice-description">{{ label.split(' - ')[1] }}</div>  
+                  <div class="voice-name">{{ value.startsWith('qwen-') ? label : value }}</div>
+                  <div v-if="!value.startsWith('qwen-')" class="voice-description">{{ label.split(' - ')[1] }}</div>
                 </div>  
               </template>  
             </a-select>  
@@ -315,7 +315,7 @@ import { getProductRole, deleteProductRole, putProductRole } from '@/api/product
 import { getProductVoiceDiy, postProductVoiceDiy, deleteProductVoiceDiy } from '@/api/productVoiceDiy';      
 import { useRouter } from 'vue-router'      
 import { DeleteOutlined, EditOutlined, SaveOutlined, SoundOutlined, ReloadOutlined, ClockCircleOutlined, RocketOutlined } from '@ant-design/icons-vue'      
-import voiceOptionsData, { normalizeVoice } from './voiceOptions.js'  // 重命名导入
+import voiceOptionsData, { filterVoiceOption, normalizeVoice } from './voiceOptions.js'  // 重命名导入
     
 const router = useRouter()      
     
@@ -326,16 +326,11 @@ const voiceOptions = ref(voiceOptionsData)
 const voiceDisplayMap = computed(() => {  
   const map = {}  
   voiceOptions.value.forEach(option => {  
-    map[option.value] = option.label.split(' - ')[0]  
+    const [provider, ...details] = option.label.split(' - ')
+    map[option.value] = option.value.startsWith('qwen-') ? details.join(' - ') : provider
   })  
   return map  
 })  
-  
-// 语音搜索过滤  
-const filterVoiceOption = (input, option) => {  
-  return option.label.toLowerCase().includes(input.toLowerCase()) ||   
-         option.value.toLowerCase().includes(input.toLowerCase())  
-}  
   
 // 滑块标记 - 优化版
 const pitchMarks = computed(() => {
