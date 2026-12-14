@@ -23,6 +23,9 @@ import com.alibaba.dashscope.audio.tts.SpeechSynthesisResult;
 import com.alibaba.dashscope.audio.ttsv2.SpeechSynthesisAudioFormat;
 import com.alibaba.dashscope.audio.ttsv2.SpeechSynthesisParam;
 import com.alibaba.dashscope.audio.ttsv2.SpeechSynthesizer;
+import com.alibaba.dashscope.audio.http_tts.HttpSpeechSynthesisParam;
+import com.alibaba.dashscope.audio.http_tts.HttpSpeechSynthesisResult;
+import com.alibaba.dashscope.audio.http_tts.HttpSpeechSynthesizer;
 import com.alibaba.dashscope.common.ResultCallback;
 import com.alibaba.dashscope.protocol.ConnectionConfigurations;
 import com.alibaba.dashscope.protocol.ConnectionOptions;
@@ -43,6 +46,7 @@ import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
@@ -53,6 +57,11 @@ import java.util.function.Consumer;
 @Component
 @Slf4j
 public class Text2audio implements TtsService {
+  private static final String QWEN_MODEL = "qwen-audio-3.1-tts-flash";
+  private static final Set<String> QWEN_LANGUAGE_HINTS =
+      Set.of("zh", "en", "fr", "de", "ja", "ko", "ru", "pt", "th", "id", "vi", "es", "it", "ms",
+          "ar");
+
   // Filled from the DashScope API key, and copied when each request is created.
   private static SpeechSynthesisParam param;
   // Created from the connection pool and timeout settings during application startup.
@@ -270,6 +279,29 @@ public class Text2audio implements TtsService {
   }
 
   public static ByteBuffer synthesizeAndSaveAudio(String text, String voice) {
+    if (isQwenVoice(voice)) {
+      QwenVoice qwenVoice = resolveQwenVoiceRoute(voice);
+      HttpSpeechSynthesisParam request = HttpSpeechSynthesisParam.builder()
+          .apiKey(param.getApiKey())
+          .model(QWEN_MODEL)
+          .text(text)
+          .voice(qwenVoice.voice())
+          .format("mp3")
+          .sampleRate(16000)
+          .parameter("language_hints", List.of(qwenVoice.languageHint()))
+          .build();
+      ByteBuffer audio;
+      try {
+        audio = new HttpSpeechSynthesizer().callAndReturnAudio(request);
+      } catch (com.alibaba.dashscope.exception.NoApiKeyException
+          | com.alibaba.dashscope.exception.InputRequiredException e) {
+        throw new IllegalStateException("Qwen-Audio TTS request failed", e);
+      }
+      if (audio == null || !audio.hasRemaining()) {
+        throw new IllegalStateException("Qwen-Audio TTS returned empty audio");
+      }
+      return audio;
+    }
     ResolvedVoice resolvedVoice = resolveVoice(voice);
     SpeechSynthesisParam localParam = SpeechSynthesisParam.builder()
         .apiKey(param.getApiKey())
@@ -295,11 +327,24 @@ public class Text2audio implements TtsService {
 
   @Async("taskExecutor")
   public void asyncSynthesizeAndSaveAudio(String text, String chatId) {
+    asyncSynthesizeAndSaveAudio(text, chatId, null);
+  }
+
+  @Async("taskExecutor")
+  @Override
+  public void asyncSynthesizeAndSaveAudio(String text, String chatId, String voice) {
+    if (isQwenVoice(voice)) {
+      streamQwenAudio(chatId, text, 1.0f, 1.0f, voice,
+          AudioFrameDuration.resolveOutboundSampleRate(chatId),
+          AudioFrameDuration.resolveOutboundFrameDurationMs(chatId), ignored -> {
+          });
+      return;
+    }
     ReactCallback callback = new ReactCallback(
         AudioFrameDuration.resolveOutboundSampleRate(chatId),
         AudioFrameDuration.resolveOutboundFrameDurationMs(chatId), boundaryFadeMs, ignored -> {
         });
-    ResolvedVoice resolvedVoice = resolveVoice(null);
+    ResolvedVoice resolvedVoice = resolveVoice(voice);
     SpeechSynthesisParam localParam = SpeechSynthesisParam.builder()
         .apiKey(param.getApiKey())
         .model(resolvedVoice.model())
@@ -344,6 +389,10 @@ public class Text2audio implements TtsService {
   @Override
   public boolean streamTextAudio(String chatId, String text, Float pitch, Float speed,
       String voice, int sampleRate, int frameDurationMs, Consumer<byte[]> onChunk) {
+    if (isQwenVoice(voice)) {
+      return streamQwenAudio(chatId, text, pitch, speed, voice, sampleRate, frameDurationMs,
+          onChunk);
+    }
     ReactCallback callback =
         new ReactCallback(sampleRate, frameDurationMs, boundaryFadeMs, onChunk);
     try {
@@ -390,7 +439,67 @@ public class Text2audio implements TtsService {
     return false;
   }
 
+  private boolean streamQwenAudio(String chatId, String text, Float pitch, Float speed,
+      String voice, int sampleRate, int frameDurationMs, Consumer<byte[]> onChunk) {
+    ReactCallback pcmCallback = new ReactCallback(sampleRate, frameDurationMs, boundaryFadeMs,
+        onChunk);
+    try {
+      QwenVoice qwenVoice = resolveQwenVoiceRoute(voice);
+      HttpSpeechSynthesisParam request = HttpSpeechSynthesisParam.builder()
+          .apiKey(param.getApiKey())
+          .model(QWEN_MODEL)
+          .text(text)
+          .voice(qwenVoice.voice())
+          .format("pcm")
+          .sampleRate(sampleRate)
+          .rate(speed)
+          .pitch(pitch)
+          .parameter("language_hints", List.of(qwenVoice.languageHint()))
+          .build();
+      acquireDashScopeTts("streamQwenAudio", chatId, text);
+      try {
+        new HttpSpeechSynthesizer().streamCall(request,
+            new ResultCallback<HttpSpeechSynthesisResult>() {
+              @Override
+              public void onEvent(HttpSpeechSynthesisResult result) {
+                if (result.hasAudioData()) {
+                  pcmCallback.acceptPcm(result.getAudioData());
+                }
+              }
+
+              @Override
+              public void onComplete() {
+                pcmCallback.onComplete();
+              }
+
+              @Override
+              public void onError(Exception error) {
+                pcmCallback.onError(error);
+              }
+            });
+        if (!pcmCallback.latch.await(Math.max(1, readTimeoutSeconds), TimeUnit.SECONDS)) {
+          pcmCallback.cancel();
+          return false;
+        }
+      } finally {
+        ttsSemaphore.release();
+      }
+      return pcmCallback.hasAudio();
+    } catch (InterruptedException error) {
+      pcmCallback.cancel();
+      Thread.currentThread().interrupt();
+      return false;
+    } catch (Exception error) {
+      pcmCallback.cancel();
+      log.error("Qwen-Audio TTS合成失败: chatId={}, error={}", chatId, error.getMessage(), error);
+      return false;
+    }
+  }
+
   public static String resolveVoiceFingerprint(String voice) {
+    if (isQwenVoice(voice)) {
+      return QWEN_MODEL + "|" + voice.strip();
+    }
     ResolvedVoice resolvedVoice = resolveVoice(voice);
     return resolvedVoice.model() + "|" + resolvedVoice.voice();
   }
@@ -417,6 +526,29 @@ public class Text2audio implements TtsService {
   }
 
   record ResolvedVoice(String model, String voice) {}
+
+  record QwenVoice(String languageHint, String voice) {}
+
+  private static boolean isQwenVoice(String voice) {
+    return voice != null && voice.strip().startsWith(QWEN_MODEL + "-");
+  }
+
+  static QwenVoice resolveQwenVoiceRoute(String configuredVoice) {
+    if (!isQwenVoice(configuredVoice) || !VoiceTimbre.isValidVoice(configuredVoice)) {
+      throw new IllegalArgumentException("Invalid Qwen TTS voice");
+    }
+    String voice = configuredVoice.strip();
+    String suffix = voice.substring((QWEN_MODEL + "-").length());
+    int firstUnderscore = suffix.indexOf('_');
+    String language = firstUnderscore >= 0 ? suffix.substring(firstUnderscore + 1) : "";
+    int regionUnderscore = language.indexOf('_');
+    if (regionUnderscore >= 0) {
+      language = language.substring(0, regionUnderscore);
+    }
+    String hint = "tl".equals(language) ? "fil"
+        : QWEN_LANGUAGE_HINTS.contains(language) ? language : "other";
+    return new QwenVoice(hint, voice);
+  }
 
   private void acquireDashScopeTts(String scene, String chatId, String text)
       throws InterruptedException {

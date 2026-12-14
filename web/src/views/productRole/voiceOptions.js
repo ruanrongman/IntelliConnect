@@ -1,6 +1,72 @@
 // Source: https://docs.bailian.console.aliyun.com/zh/model-studio/cosyvoice-voice-list
 // CosyVoice v3 flash catalog verified on 2026-09-17.
 const voiceOptions = [
+  // https://help.aliyun.com/zh/model-studio/qwen-audio-tts-voice-list
+  { value: 'qwen-audio-3.1-tts-flash-nagi_ja', label: 'Qwen Audio 3.1 - 日本語 - Nagi', zhLanguage: '日语' },
+  { value: 'qwen-audio-3.1-tts-flash-haneul_ko', label: 'Qwen Audio 3.1 - 한국어 - Haneul', zhLanguage: '韩语' },
+  { value: 'qwen-audio-3.1-tts-flash-embun_id', label: 'Qwen Audio 3.1 - Bahasa Indonesia - Embun', zhLanguage: '印尼语' },
+  { value: 'qwen-audio-3.1-tts-flash-may_vi', label: 'Qwen Audio 3.1 - Tiếng Việt - May', zhLanguage: '越南语' },
+  { value: 'qwen-audio-3.1-tts-flash-sailom_th', label: 'Qwen Audio 3.1 - ไทย - Sailom', zhLanguage: '泰语' },
+  { value: 'qwen-audio-3.1-tts-flash-bayu_ms', label: 'Qwen Audio 3.1 - Bahasa Melayu - Bayu', zhLanguage: '马来语' },
+  { value: 'qwen-audio-3.1-tts-flash-hiraya_tl', label: 'Qwen Audio 3.1 - Filipino - Hiraya', zhLanguage: '菲律宾语' },
+  { value: 'qwen-audio-3.1-tts-flash-svar_hi', label: 'Qwen Audio 3.1 - हिन्दी - Svar', zhLanguage: '印地语' },
+  { value: 'qwen-audio-3.1-tts-flash-naseem_ar', label: 'Qwen Audio 3.1 - العربية - Naseem', zhLanguage: '阿拉伯语' },
+  { value: 'qwen-audio-3.1-tts-flash-deniz_tr', label: 'Qwen Audio 3.1 - Türkçe - Deniz', zhLanguage: '土耳其语' },
+  { value: 'qwen-audio-3.1-tts-flash-ava_fa', label: 'Qwen Audio 3.1 - فارسی - Ava', zhLanguage: '波斯语' },
+  { value: 'qwen-audio-3.1-tts-flash-kiran_ne', label: 'Qwen Audio 3.1 - नेपाली - Kiran', zhLanguage: '尼泊尔语' },
+  { value: 'qwen-audio-3.1-tts-flash-nilaav_ml', label: 'Qwen Audio 3.1 - മലയാളം - Nilaav', zhLanguage: '马拉雅拉姆语' },
+  { value: 'qwen-audio-3.1-tts-flash-ishiq_az', label: 'Qwen Audio 3.1 - Azərbaycan dili - Ishiq', zhLanguage: '阿塞拜疆语' },
+  { value: 'qwen-audio-3.1-tts-flash-tsiskari_ka', label: 'Qwen Audio 3.1 - ქართული - Tsiskari', zhLanguage: '格鲁吉亚语' },
+  { value: 'qwen-audio-3.1-tts-flash-luys_hy', label: 'Qwen Audio 3.1 - Հայերեն - Luys', zhLanguage: '亚美尼亚语' },
+  { value: 'qwen-audio-3.1-tts-flash-romduol_km', label: 'Qwen Audio 3.1 - ខ្មែរ - Romduol', zhLanguage: '高棉语' },
+  { value: 'qwen-audio-3.1-tts-flash-dao_lo', label: 'Qwen Audio 3.1 - ລາວ - Dao', zhLanguage: '老挝语' },
+  { value: 'qwen-audio-3.1-tts-flash-layaung_my', label: 'Qwen Audio 3.1 - မြန်မာဘာသာ - LaYaung', zhLanguage: '缅甸语' },
+  { value: 'qwen-audio-3.1-tts-flash-nila_ta', label: 'Qwen Audio 3.1 - தமிழ் - Nila', zhLanguage: '泰米尔语' },
+  { value: 'qwen-audio-3.1-tts-flash-aruna_si', label: 'Qwen Audio 3.1 - සිංහල - Aruna', zhLanguage: '僧伽罗语' },
+  { value: 'qwen-audio-3.1-tts-flash-vennela_te', label: 'Qwen Audio 3.1 - తెలుగు - Vennela', zhLanguage: '泰卢固语' },
+  { value: 'qwen-audio-3.1-tts-flash-arai_kk', label: 'Qwen Audio 3.1 - Қазақ тілі - Arai', zhLanguage: '哈萨克语' },
+  { value: 'qwen-audio-3.1-tts-flash-sahar_ur', label: 'Qwen Audio 3.1 - اردو - Sahar', zhLanguage: '乌尔都语' },
+  { value: 'qwen-audio-3.1-tts-flash-ayalguu_mn', label: 'Qwen Audio 3.1 - Монгол хэл - Ayalguu', zhLanguage: '蒙古语' },
+  { value: 'qwen-audio-3.1-tts-flash-or_he', label: 'Qwen Audio 3.1 - עברית - Or', zhLanguage: '希伯来语' },
+  { value: 'qwen-audio-3.1-tts-flash-bituon_ceb', label: 'Qwen Audio 3.1 - Cebuano - Bituon', zhLanguage: '宿务语' },
+  { value: 'qwen-audio-3.1-tts-flash-aube_fr', label: 'Qwen Audio 3.1 - Français - Aube', zhLanguage: '法语' },
+  { value: 'qwen-audio-3.1-tts-flash-lerche_de', label: 'Qwen Audio 3.1 - Deutsch - Lerche', zhLanguage: '德语' },
+  { value: 'qwen-audio-3.1-tts-flash-veter_ru', label: 'Qwen Audio 3.1 - Русский - Veter', zhLanguage: '俄语' },
+  { value: 'qwen-audio-3.1-tts-flash-rugiada_it', label: 'Qwen Audio 3.1 - Italiano - Rugiada', zhLanguage: '意大利语' },
+  { value: 'qwen-audio-3.1-tts-flash-albor_es', label: 'Qwen Audio 3.1 - Español - Albor', zhLanguage: '西班牙语' },
+  { value: 'qwen-audio-3.1-tts-flash-farol_pt', label: 'Qwen Audio 3.1 - Português - Farol', zhLanguage: '葡萄牙语' },
+  { value: 'qwen-audio-3.1-tts-flash-zorza_pl', label: 'Qwen Audio 3.1 - Polski - Zorza', zhLanguage: '波兰语' },
+  { value: 'qwen-audio-3.1-tts-flash-glimma_sv', label: 'Qwen Audio 3.1 - Svenska - Glimma', zhLanguage: '瑞典语' },
+  { value: 'qwen-audio-3.1-tts-flash-aava_fi', label: 'Qwen Audio 3.1 - Suomi - Aava', zhLanguage: '芬兰语' },
+  { value: 'qwen-audio-3.1-tts-flash-solglimt_nn', label: 'Qwen Audio 3.1 - Norsk nynorsk - Solglimt', zhLanguage: '挪威语' },
+  { value: 'qwen-audio-3.1-tts-flash-iskra_sk', label: 'Qwen Audio 3.1 - Slovenčina - Iskra', zhLanguage: '斯洛伐克语' },
+  { value: 'qwen-audio-3.1-tts-flash-zarja_sl', label: 'Qwen Audio 3.1 - Slovenščina - Zarja', zhLanguage: '斯洛文尼亚语' },
+  { value: 'qwen-audio-3.1-tts-flash-ausra_lt', label: 'Qwen Audio 3.1 - Lietuvių - Ausra', zhLanguage: '立陶宛语' },
+  { value: 'qwen-audio-3.1-tts-flash-rasa_lv', label: 'Qwen Audio 3.1 - Latviešu - Rasa', zhLanguage: '拉脱维亚语' },
+  { value: 'qwen-audio-3.1-tts-flash-alba_ca', label: 'Qwen Audio 3.1 - Català - Alba', zhLanguage: '加泰罗尼亚语' },
+  { value: 'qwen-audio-3.1-tts-flash-zorka_be', label: 'Qwen Audio 3.1 - Беларуская - Zorka', zhLanguage: '白俄罗斯语' },
+  { value: 'qwen-audio-3.1-tts-flash-drita_sq', label: 'Qwen Audio 3.1 - Shqip - Drita', zhLanguage: '阿尔巴尼亚语' },
+  { value: 'qwen-audio-3.1-tts-flash-sade_et', label: 'Qwen Audio 3.1 - Eesti - Sade', zhLanguage: '爱沙尼亚语' },
+  { value: 'qwen-audio-3.1-tts-flash-zoria_uk', label: 'Qwen Audio 3.1 - Українська - Zoria', zhLanguage: '乌克兰语' },
+  { value: 'qwen-audio-3.1-tts-flash-staer_lb', label: 'Qwen Audio 3.1 - Lëtzebuergesch - Staer', zhLanguage: '卢森堡语' },
+  { value: 'qwen-audio-3.1-tts-flash-lente_af', label: 'Qwen Audio 3.1 - Afrikaans - Lente', zhLanguage: '南非荷兰语' },
+  { value: 'qwen-audio-3.1-tts-flash-jasna_sr', label: 'Qwen Audio 3.1 - Српски - Jasna', zhLanguage: '塞尔维亚语' },
+  { value: 'qwen-audio-3.1-tts-flash-vedrina_bs', label: 'Qwen Audio 3.1 - Bosanski - Vedrina', zhLanguage: '波斯尼亚语' },
+  { value: 'qwen-audio-3.1-tts-flash-lumen_la', label: 'Qwen Audio 3.1 - Latina - Lumen', zhLanguage: '拉丁语' },
+  { value: 'qwen-audio-3.1-tts-flash-birta_is', label: 'Qwen Audio 3.1 - Íslenska - Birta', zhLanguage: '冰岛语' },
+  { value: 'qwen-audio-3.1-tts-flash-zerniq_mt', label: 'Qwen Audio 3.1 - Malti - Zerniq', zhLanguage: '马耳他语' },
+  { value: 'qwen-audio-3.1-tts-flash-nuru_sw', label: 'Qwen Audio 3.1 - Kiswahili - Nuru', zhLanguage: '斯瓦希里语' },
+  { value: 'qwen-audio-3.1-tts-flash-zetwal_crs', label: 'Qwen Audio 3.1 - Kreol Seselwa - Zetwal', zhLanguage: '塞舌尔克里奥尔语' },
+  { value: 'qwen-audio-3.1-tts-flash-brisa_es_mx', label: 'Qwen Audio 3.1 - Español (México) - Brisa', zhLanguage: '墨西哥西班牙语' },
+  { value: 'qwen-audio-3.1-tts-flash-aurora_pt_br', label: 'Qwen Audio 3.1 - Português (Brasil) - Aurora', zhLanguage: '巴西葡萄牙语' },
+  { value: 'qwen-audio-3.1-tts-flash-zora_bg', label: 'Qwen Audio 3.1 - Български - Zora', zhLanguage: '保加利亚语' },
+  { value: 'qwen-audio-3.1-tts-flash-linde_nl', label: 'Qwen Audio 3.1 - Nederlands - Linde', zhLanguage: '荷兰语' },
+  { value: 'qwen-audio-3.1-tts-flash-hajnal_hu', label: 'Qwen Audio 3.1 - Magyar - Hajnal', zhLanguage: '匈牙利语' },
+  { value: 'qwen-audio-3.1-tts-flash-senin_ro', label: 'Qwen Audio 3.1 - Română - Senin', zhLanguage: '罗马尼亚语' },
+  { value: 'qwen-audio-3.1-tts-flash-birk_da', label: 'Qwen Audio 3.1 - Dansk - Birk', zhLanguage: '丹麦语' },
+  { value: 'qwen-audio-3.1-tts-flash-lipa_hr', label: 'Qwen Audio 3.1 - Hrvatski - Lipa', zhLanguage: '克罗地亚语' },
+  { value: 'qwen-audio-3.1-tts-flash-avgi_el', label: 'Qwen Audio 3.1 - Ελληνικά - Avgi', zhLanguage: '希腊语' },
+  { value: 'qwen-audio-3.1-tts-flash-jitrenka_cs', label: 'Qwen Audio 3.1 - Čeština - Jitrenka', zhLanguage: '捷克语' },
   { value: 'cosy_v3_flash_longxiaochun_v3', label: '龙小淳（V3 Flash） - 知性积极女；中文（普通话）、英文' },
   { value: 'cosy_v3_flash_longxiaoxia_v3', label: '龙小夏（V3 Flash） - 沉稳权威女；中文（普通话）、英文' },
   { value: 'cosy_v3_flash_longsanshu_v3', label: '龙三叔（V3 Flash） - 沉稳质感男；中文（普通话）、英文' },
@@ -679,4 +745,11 @@ export const normalizeVoice = (voice) => {
   const value = typeof voice === 'string' ? voice.trim() : voice;
   return Object.hasOwn(legacyVoiceMap, value) ? legacyVoiceMap[value] : value;
 };
+export const filterVoiceOption = (input, option) => {
+  const query = input.trim().toLowerCase();
+  return [option.label, option.value, option.zhLanguage].some(text =>
+    text?.toLowerCase().includes(query)
+  );
+};
+
 export default voiceOptions;

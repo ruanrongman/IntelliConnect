@@ -59,6 +59,22 @@ class RodakReplyAudioTest {
   }
 
   @Test
+  void splitsAsianLanguageRepliesAtNativeSentenceMarks() throws Exception {
+    var deltas = List.of("नमस्ते।", "حال شما چطور است؟", "സുഖമാണോ?");
+    var spoken = new ArrayList<String>();
+    try (var audio = new RodakReplyAudio(() -> true, (text, packets) -> {
+      packets.accept(text.getBytes(StandardCharsets.UTF_8));
+      return true;
+    }, (text, packet) -> spoken.add(new String(packet, StandardCharsets.UTF_8)), null)) {
+      deltas.forEach(audio::acceptText);
+      String reply = String.join("", deltas);
+      audio.finish(reply, reply);
+      assertTrue(audio.await());
+    }
+    assertEquals(deltas, spoken);
+  }
+
+  @Test
   void emojiOnlyDoesNotQueueSpeech() throws Exception {
     String reply = "👍🏻 1️⃣ 👩‍💻。";
     try (var audio = new RodakReplyAudio(() -> fail("Unexpected playback"),

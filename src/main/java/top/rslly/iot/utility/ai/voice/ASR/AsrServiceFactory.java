@@ -30,12 +30,16 @@ import org.springframework.stereotype.Component;
 @Slf4j
 @Component
 public class AsrServiceFactory {
+  public static final String DASHSCOPE_SHORT = "dashscope-short";
 
   @Value("${ai.asr.provider:funasr}")
   private String defaultProvider;
 
   @Autowired
   private Audio2Text audio2Text;
+
+  @Autowired
+  private DashScopeShortAsrService dashScopeShortAsrService;
 
   @Autowired
   private FunAsrClient funAsrClient;
@@ -50,7 +54,7 @@ public class AsrServiceFactory {
   /**
    * 根据提供商名称获取ASR服务
    *
-   * @param provider 提供商名称（dashscope/funasr），为null时使用默认配置
+   * @param provider 提供商名称（dashscope/dashscope-short/funasr），为null时使用默认配置
    * @return ASR服务实例
    */
   public AsrService getService(String provider) {
@@ -64,8 +68,17 @@ public class AsrServiceFactory {
     if ("dashscope".equalsIgnoreCase(provider)) {
       return audio2Text;
     }
+    if (DASHSCOPE_SHORT.equalsIgnoreCase(provider)) {
+      return dashScopeShortAsrService;
+    }
     log.warn("未知的ASR提供商: {}, 使用默认服务", provider);
-    return "funasr".equalsIgnoreCase(defaultProvider) ? funAsrClient : audio2Text;
+    if ("funasr".equalsIgnoreCase(defaultProvider)) {
+      return funAsrClient;
+    }
+    if (DASHSCOPE_SHORT.equalsIgnoreCase(defaultProvider)) {
+      return dashScopeShortAsrService;
+    }
+    return audio2Text;
   }
 
   public StreamingAsrService getStreamingService(String provider) {

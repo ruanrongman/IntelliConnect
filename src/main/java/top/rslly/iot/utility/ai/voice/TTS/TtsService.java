@@ -50,6 +50,10 @@ public interface TtsService {
 
   void asyncSynthesizeAndSaveAudio(String text, String chatId);
 
+  default void asyncSynthesizeAndSaveAudio(String text, String chatId, String voice) {
+    asyncSynthesizeAndSaveAudio(text, chatId);
+  }
+
   List<byte[]> getTextAudio(String chatId, String text, Float pitch, Float speed, String voice);
 
   List<byte[]> getTextAudio(String chatId, String text, Float pitch, Float speed, String voice,

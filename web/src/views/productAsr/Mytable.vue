@@ -53,7 +53,7 @@
             />
           </a-form-item>
 
-          <a-form-item label="ASR服务" name="asrName">
+          <a-form-item label="ASR服务" name="asrName" :extra="getAsrHint(editForm.asrName)">
             <a-select
               v-model:value="editForm.asrName"
               placeholder="请选择ASR服务"
@@ -105,14 +105,9 @@ import { message, Modal } from 'ant-design-vue'
 import { getProductAsr, deleteProductAsr, putProductAsr } from '@/api/productAsr';
 import { useRouter } from 'vue-router'
 import { DeleteOutlined, EditOutlined, SaveOutlined } from '@ant-design/icons-vue'
+import { asrOptions, getAsrHint } from './asrOptions'
 
 const router = useRouter()
-
-// ASR服务选项
-const asrOptions = ref([
-  { value: 'dashscope', label: 'DashScope (阿里云)' },
-  { value: 'funasr', label: 'FunASR' }
-])
 
 // 提供商选项
 const providerOptions = ref([
@@ -120,10 +115,7 @@ const providerOptions = ref([
 ])
 
 // ASR名称显示映射
-const asrDisplayMap = {
-  'dashscope': 'DashScope (阿里云)',
-  'funasr': 'FunASR'
-}
+const asrDisplayMap = Object.fromEntries(asrOptions.map(({ value, label }) => [value, label]))
 
 // 编辑相关状态
 const editModalVisible = ref(false)

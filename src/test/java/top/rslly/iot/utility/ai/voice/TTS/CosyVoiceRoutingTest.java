@@ -25,6 +25,9 @@ import static org.mockito.Mockito.*;
 import com.alibaba.dashscope.audio.ttsv2.SpeechSynthesisAudioFormat;
 import com.alibaba.dashscope.audio.ttsv2.SpeechSynthesisParam;
 import com.alibaba.dashscope.audio.ttsv2.SpeechSynthesizer;
+import com.alibaba.dashscope.audio.http_tts.HttpSpeechSynthesisParam;
+import com.alibaba.dashscope.audio.http_tts.HttpSpeechSynthesisResult;
+import com.alibaba.dashscope.audio.http_tts.HttpSpeechSynthesizer;
 import java.nio.ByteBuffer;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
@@ -173,6 +176,72 @@ class CosyVoiceRoutingTest {
   void blankVoiceDefaultsToV3Flash(String voice) {
     assertEquals(new Text2audio.ResolvedVoice("cosyvoice-v3-flash", "longxiaochun_v3"),
         Text2audio.resolveVoice(voice));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+      "qwen-audio-3.1-tts-flash-nagi_ja, ja, nagi_ja",
+      "qwen-audio-3.1-tts-flash-sailom_th, th, sailom_th",
+      "qwen-audio-3.1-tts-flash-hiraya_tl, fil, hiraya_tl",
+      "qwen-audio-3.1-tts-flash-brisa_es_mx, es, brisa_es_mx",
+      "qwen-audio-3.1-tts-flash-aurora_pt_br, pt, aurora_pt_br",
+      "qwen-audio-3.1-tts-flash-kiran_ne, other, kiran_ne",
+      "qwen-audio-3.1-tts-flash-linde_nl, other, linde_nl",
+      "qwen-audio-3.1-tts-flash-birk_da, other, birk_da",
+      "qwen-audio-3.1-tts-flash-dao_lo, other, dao_lo",
+      "qwen-audio-3.1-tts-flash-layaung_my, other, layaung_my"
+  })
+  void qwenVoiceCatalogRoutesToQwenModelAndLanguage(String voice, String hint, String suffix) {
+    assertTrue(VoiceTimbre.isValidVoice(voice));
+    var route = Text2audio.resolveQwenVoiceRoute(voice);
+    assertEquals(hint, route.languageHint());
+    assertEquals("qwen-audio-3.1-tts-flash-" + suffix, route.voice());
+    assertEquals("qwen-audio-3.1-tts-flash|" + voice,
+        Text2audio.resolveVoiceFingerprint(voice));
+  }
+
+  @Test
+  void qwenStreamingRequestCarriesThaiModelVoiceLanguageAndPcm() {
+    List<byte[]> packets = new ArrayList<>();
+    try (var mocked = mockConstruction(HttpSpeechSynthesizer.class, (synthesizer, context) -> {
+      doAnswer(invocation -> {
+        HttpSpeechSynthesisParam request = invocation.getArgument(0);
+        assertEquals("qwen-audio-3.1-tts-flash", request.getModel());
+        assertEquals("qwen-audio-3.1-tts-flash-sailom_th", request.getVoice());
+        assertEquals("pcm", request.getFormat());
+        assertEquals(16000, request.getSampleRate());
+        assertEquals(List.of("th"), request.getParameters().get("language_hints"));
+        @SuppressWarnings("unchecked")
+        var callback =
+            (com.alibaba.dashscope.common.ResultCallback<HttpSpeechSynthesisResult>) invocation
+                .getArgument(1);
+        HttpSpeechSynthesisResult audio = new HttpSpeechSynthesisResult();
+        audio.setAudioData(new byte[16000 * 60 / 1000 * 2]);
+        callback.onEvent(audio);
+        callback.onComplete();
+        return null;
+      }).when(synthesizer).streamCall(any(HttpSpeechSynthesisParam.class), any());
+    })) {
+      assertTrue(service.streamTextAudio("thai-test", "สวัสดี", 1.0f, 1.0f,
+          "qwen-audio-3.1-tts-flash-sailom_th", 16000, 60, packets::add));
+      assertEquals(1, mocked.constructed().size());
+    }
+    assertEquals(1, packets.size());
+    assertTrue(packets.getFirst().length > 0);
+  }
+
+  @Test
+  void everyPublishedQwenVoiceHasAValidModelRoute() {
+    var voices = VoiceTimbre.stream()
+        .map(VoiceTimbre::getTimbre)
+        .filter(voice -> voice.startsWith("qwen-audio-3.1-tts-flash-"))
+        .toList();
+    assertEquals(65, voices.size());
+    voices.forEach(voice -> {
+      var route = Text2audio.resolveQwenVoiceRoute(voice);
+      assertEquals(voice, route.voice());
+      assertFalse(route.languageHint().isBlank());
+    });
   }
 
   @Test
