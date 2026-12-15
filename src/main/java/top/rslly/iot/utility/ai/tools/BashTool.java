@@ -77,7 +77,7 @@ public class BashTool implements BaseTool<String> {
     }
     try {
       SandboxResult result = sandboxService.runCommand(chatId, question.trim());
-      log.info("沙箱命令执行完成, chatId: {}, exitCode: {}, 耗时: {}ms", chatId, result.exitCode(),
+      log.debug("沙箱命令执行完成, chatId: {}, exitCode: {}, 耗时: {}ms", chatId, result.exitCode(),
           result.durationMillis());
       return "exit code: " + result.exitCode() + "\n" + result.summary();
     } catch (Exception e) {

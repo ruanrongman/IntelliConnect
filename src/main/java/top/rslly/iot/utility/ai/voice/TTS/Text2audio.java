@@ -280,15 +280,9 @@ public class Text2audio implements TtsService {
 
   public static ByteBuffer synthesizeAndSaveAudio(String text, String voice) {
     if (isQwenVoice(voice)) {
-      QwenVoice qwenVoice = resolveQwenVoiceRoute(voice);
-      HttpSpeechSynthesisParam request = HttpSpeechSynthesisParam.builder()
-          .apiKey(param.getApiKey())
-          .model(QWEN_MODEL)
-          .text(text)
-          .voice(qwenVoice.voice())
+      HttpSpeechSynthesisParam request = qwenRequest(text, voice)
           .format("mp3")
           .sampleRate(16000)
-          .parameter("language_hints", List.of(qwenVoice.languageHint()))
           .build();
       ByteBuffer audio;
       try {
@@ -444,17 +438,11 @@ public class Text2audio implements TtsService {
     ReactCallback pcmCallback = new ReactCallback(sampleRate, frameDurationMs, boundaryFadeMs,
         onChunk);
     try {
-      QwenVoice qwenVoice = resolveQwenVoiceRoute(voice);
-      HttpSpeechSynthesisParam request = HttpSpeechSynthesisParam.builder()
-          .apiKey(param.getApiKey())
-          .model(QWEN_MODEL)
-          .text(text)
-          .voice(qwenVoice.voice())
+      HttpSpeechSynthesisParam request = qwenRequest(text, voice)
           .format("pcm")
           .sampleRate(sampleRate)
           .rate(speed)
           .pitch(pitch)
-          .parameter("language_hints", List.of(qwenVoice.languageHint()))
           .build();
       acquireDashScopeTts("streamQwenAudio", chatId, text);
       try {
@@ -529,6 +517,20 @@ public class Text2audio implements TtsService {
 
   record QwenVoice(String languageHint, String voice) {}
 
+  private static HttpSpeechSynthesisParam.HttpSpeechSynthesisParamBuilder<?, ?> qwenRequest(
+      String text, String voice) {
+    QwenVoice route = resolveQwenVoiceRoute(voice);
+    var request = HttpSpeechSynthesisParam.builder()
+        .apiKey(param.getApiKey())
+        .model(QWEN_MODEL)
+        .text(text)
+        .voice(route.voice());
+    if (route.languageHint() != null) {
+      request.parameter("language_hints", List.of(route.languageHint()));
+    }
+    return request;
+  }
+
   private static boolean isQwenVoice(String voice) {
     return voice != null && voice.strip().startsWith(QWEN_MODEL + "-");
   }
@@ -539,6 +541,10 @@ public class Text2audio implements TtsService {
     }
     String voice = configuredVoice.strip();
     String suffix = voice.substring((QWEN_MODEL + "-").length());
+    // The Mandarin catalog uses bare voice IDs and needs no language hint.
+    if (suffix.endsWith("_v3.1")) {
+      return new QwenVoice(null, suffix);
+    }
     int firstUnderscore = suffix.indexOf('_');
     String language = firstUnderscore >= 0 ? suffix.substring(firstUnderscore + 1) : "";
     int regionUnderscore = language.indexOf('_');

@@ -110,7 +110,7 @@ public class EmotionTool implements BaseTool<Map<String, String>> {
           throw new IllegalStateException("Jev returned an unsupported emotion");
         }
         String emoji = EmotionManager.getCurrentEmotion(selected);
-        log.info("jev res{}", choiceAnswer);
+        log.debug("jev res{}", choiceAnswer);
         responseMap.put("text", selected);
         responseMap.put("emoji", emoji);
       } catch (JevException e) {

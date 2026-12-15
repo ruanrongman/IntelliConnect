@@ -42,6 +42,14 @@ function ConvertTo-DeterministicUuid([string]$RawId) {
     }
 }
 
+function Read-ChromaBatch([string]$Uri, [string]$Body) {
+    $response = Invoke-WebRequest -UseBasicParsing -Method Post -Uri $Uri `
+        -ContentType "application/json" -Body $Body
+    # ChromaDB returns UTF-8 JSON even when Content-Type has no charset.
+    $json = [System.Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray())
+    return ConvertFrom-Json -InputObject $json
+}
+
 $qdrantHeaders = @{ "Content-Type" = "application/json" }
 if (-not [string]::IsNullOrWhiteSpace($QdrantApiKey)) {
     $qdrantHeaders["api-key"] = $QdrantApiKey
@@ -54,6 +62,7 @@ if (-not $targetCol) {
     throw "ChromaDB collection '$CollectionName' not found at $ChromaUrl"
 }
 $chromaColId = $targetCol.id
+$chromaGetUrl = "$ChromaUrl/api/v1/collections/$chromaColId/get"
 $totalCount = [int](Invoke-RestMethod -Method Get -Uri "$ChromaUrl/api/v1/collections/$chromaColId/count")
 Write-Host "      Found collection id=$chromaColId, total vectors=$totalCount"
 
@@ -64,8 +73,7 @@ if ($totalCount -eq 0) {
 
 # Peek 1 item to detect vector dimension
 $peekBody = '{"limit":1,"offset":0,"include":["embeddings","metadatas","documents"]}'
-$peek = Invoke-RestMethod -Method Post -Uri "$ChromaUrl/api/v1/collections/$chromaColId/get" `
-    -ContentType "application/json" -Body $peekBody
+$peek = Read-ChromaBatch -Uri $chromaGetUrl -Body $peekBody
 if (-not $peek.embeddings -or $peek.embeddings.Count -eq 0) {
     throw "Failed to read vector dimension from ChromaDB collection '$CollectionName'"
 }
@@ -124,8 +132,7 @@ while ($offset -lt $totalCount) {
         include = @("embeddings", "documents", "metadatas")
     } | ConvertTo-Json -Compress
 
-    $batch = Invoke-RestMethod -Method Post -Uri "$ChromaUrl/api/v1/collections/$chromaColId/get" `
-        -ContentType "application/json" -Body $getBody
+    $batch = Read-ChromaBatch -Uri $chromaGetUrl -Body $getBody
 
     $ids = $batch.ids
     if (-not $ids -or $ids.Count -eq 0) {

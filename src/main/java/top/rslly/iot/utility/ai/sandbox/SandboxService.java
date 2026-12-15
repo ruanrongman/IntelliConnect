@@ -785,7 +785,7 @@ public class SandboxService {
           .readyTimeout(property.getRequestTimeout())
           .skipHealthCheck(property.isSkipHealthCheck())
           .build();
-      log.info("沙箱创建成功, chatId: {}, ID: {}", key, created.getId());
+      log.debug("沙箱创建成功, chatId: {}, ID: {}", key, created.getId());
       prepareWorkspace(created);
       return created;
     } catch (Exception e) {
@@ -807,7 +807,7 @@ public class SandboxService {
         // acquire 的第一个参数是取出后沙箱的有效期, 不是 HTTP 请求超时.
         Sandbox acquired = pool.acquire(sandboxLifetime(),
             AcquirePolicy.RETRY_NEXT_IDLE_THEN_CREATE);
-        log.info("沙箱预热池取用成功, chatId: {}, ID: {}", key, acquired.getId());
+        log.debug("沙箱预热池取用成功, chatId: {}, ID: {}", key, acquired.getId());
         return acquired;
       } catch (Exception e) {
         log.warn("沙箱预热池取用失败, 回退直接创建, chatId: {}, 原因: {}", key, e.getMessage());

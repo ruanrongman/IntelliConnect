@@ -200,17 +200,27 @@ class CosyVoiceRoutingTest {
         Text2audio.resolveVoiceFingerprint(voice));
   }
 
-  @Test
-  void qwenStreamingRequestCarriesThaiModelVoiceLanguageAndPcm() {
+  @ParameterizedTest
+  @CsvSource({
+      "qwen-audio-3.1-tts-flash-sailom_th, qwen-audio-3.1-tts-flash-sailom_th, th, สวัสดี",
+      "qwen-audio-3.1-tts-flash-yuxiaoyun_v3.1, yuxiaoyun_v3.1, , 你好"
+  })
+  void qwenStreamingRequestCarriesModelVoiceLanguageAndPcm(String configuredVoice,
+      String apiVoice, String languageHint, String text) {
     List<byte[]> packets = new ArrayList<>();
     try (var mocked = mockConstruction(HttpSpeechSynthesizer.class, (synthesizer, context) -> {
       doAnswer(invocation -> {
         HttpSpeechSynthesisParam request = invocation.getArgument(0);
         assertEquals("qwen-audio-3.1-tts-flash", request.getModel());
-        assertEquals("qwen-audio-3.1-tts-flash-sailom_th", request.getVoice());
+        assertEquals(apiVoice, request.getVoice());
         assertEquals("pcm", request.getFormat());
         assertEquals(16000, request.getSampleRate());
-        assertEquals(List.of("th"), request.getParameters().get("language_hints"));
+        if (languageHint == null) {
+          assertTrue(request.getParameters() == null
+              || !request.getParameters().containsKey("language_hints"));
+        } else {
+          assertEquals(List.of(languageHint), request.getParameters().get("language_hints"));
+        }
         @SuppressWarnings("unchecked")
         var callback =
             (com.alibaba.dashscope.common.ResultCallback<HttpSpeechSynthesisResult>) invocation
@@ -222,8 +232,8 @@ class CosyVoiceRoutingTest {
         return null;
       }).when(synthesizer).streamCall(any(HttpSpeechSynthesisParam.class), any());
     })) {
-      assertTrue(service.streamTextAudio("thai-test", "สวัสดี", 1.0f, 1.0f,
-          "qwen-audio-3.1-tts-flash-sailom_th", 16000, 60, packets::add));
+      assertTrue(service.streamTextAudio("qwen-test", text, 1.0f, 1.0f,
+          configuredVoice, 16000, 60, packets::add));
       assertEquals(1, mocked.constructed().size());
     }
     assertEquals(1, packets.size());
@@ -236,11 +246,16 @@ class CosyVoiceRoutingTest {
         .map(VoiceTimbre::getTimbre)
         .filter(voice -> voice.startsWith("qwen-audio-3.1-tts-flash-"))
         .toList();
-    assertEquals(65, voices.size());
+    assertEquals(107, voices.size());
     voices.forEach(voice -> {
       var route = Text2audio.resolveQwenVoiceRoute(voice);
-      assertEquals(voice, route.voice());
-      assertFalse(route.languageHint().isBlank());
+      if (voice.endsWith("_v3.1")) {
+        assertEquals(voice.substring("qwen-audio-3.1-tts-flash-".length()), route.voice());
+        assertNull(route.languageHint());
+      } else {
+        assertEquals(voice, route.voice());
+        assertFalse(route.languageHint().isBlank());
+      }
     });
   }
 

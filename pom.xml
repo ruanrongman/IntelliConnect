@@ -15,7 +15,7 @@
     <description>iot project for cwl</description>
     <properties>
         <java.version>21</java.version>
-        <grpc.version>1.58.0</grpc.version>
+        <grpc.version>1.65.1</grpc.version>
     </properties>
     <licenses>
         <license>
@@ -258,17 +258,14 @@
         <dependency>
             <groupId>io.grpc</groupId>
             <artifactId>grpc-protobuf</artifactId>
-            <version>${grpc.version}</version>
         </dependency>
         <dependency>
             <groupId>io.grpc</groupId>
             <artifactId>grpc-stub</artifactId>
-            <version>${grpc.version}</version>
         </dependency>
         <dependency>
             <groupId>io.grpc</groupId>
             <artifactId>grpc-netty-shaded</artifactId>
-            <version>${grpc.version}</version>
         </dependency>
         <dependency>
             <groupId>com.github.ulisesbocchio</groupId>
@@ -409,6 +406,14 @@
     </dependencies>
     <dependencyManagement>
         <dependencies>
+            <!-- Keep the gRPC modules used by Qdrant and EMQX on the same version. -->
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-bom</artifactId>
+                <version>${grpc.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
             <dependency>
                 <groupId>io.modelcontextprotocol.sdk</groupId>
                 <artifactId>mcp-bom</artifactId>

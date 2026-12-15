@@ -1,3 +1,16 @@
+logging:
+  group:
+    dashscope-websocket:
+      - com.alibaba.dashscope.protocol.okhttp.OkHttpWebSocketClient
+      - com.alibaba.dashscope.protocol.okhttp.OkHttpWebSocketClientForAudio
+    opensandbox-lifecycle:
+      - com.alibaba.opensandbox.sandbox.Sandbox
+      - com.alibaba.opensandbox.sandbox.infrastructure.adapters.service.SandboxesAdapter
+  level:
+    # 第三方 SDK 以 INFO 输出 WebSocket 报文与沙箱生命周期明细，排查时可将对应日志组设为 DEBUG。
+    dashscope-websocket: WARN
+    opensandbox-lifecycle: WARN
+
 server:
   tomcat:
     tcp-nodelay: true

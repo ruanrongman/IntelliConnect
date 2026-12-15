@@ -29,10 +29,24 @@ import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.store.embedding.EmbeddingStore;
 import dev.langchain4j.store.embedding.chroma.ChromaEmbeddingStore;
 import dev.langchain4j.store.embedding.qdrant.QdrantEmbeddingStore;
+import io.qdrant.client.grpc.JsonWithInt.Value;
+import io.qdrant.client.grpc.Points.ScoredPoint;
+import io.qdrant.client.grpc.Points.SearchResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class RagConfigTest {
+
+  @Test
+  void parsesQdrantSearchResponseWithPayload() throws Exception {
+    ScoredPoint point = ScoredPoint.newBuilder()
+        .putPayload("text_segment", Value.newBuilder().setStringValue("document text").build())
+        .build();
+    byte[] response = SearchResponse.newBuilder().addResult(point).build().toByteArray();
+
+    assertEquals("document text", SearchResponse.parseFrom(response).getResult(0)
+        .getPayloadOrThrow("text_segment").getStringValue());
+  }
 
   @Test
   void buildsQdrantEmbeddingStoreByDefault() {

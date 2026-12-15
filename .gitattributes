@@ -1,0 +1,1 @@
+scripts/migrate-chroma-to-qdrant.sh text eol=lf
