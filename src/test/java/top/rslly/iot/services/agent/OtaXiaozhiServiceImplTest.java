@@ -46,6 +46,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.PlatformTransactionManager;
 import top.rslly.iot.controllers.Tool;
 import top.rslly.iot.dao.OtaXiaozhiRepository;
 import top.rslly.iot.dao.ProductRepository;
@@ -65,6 +66,8 @@ import top.rslly.iot.utility.result.ResultCode;
 
 @ExtendWith(MockitoExtension.class)
 class OtaXiaozhiServiceImplTest {
+  @Mock
+  private PlatformTransactionManager transactionManager;
   @Mock
   private OtaXiaozhiRepository devices;
   @Mock

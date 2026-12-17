@@ -39,6 +39,7 @@ import java.util.Date;
 /**
  * IAT( iFly Auto Transform ) 语音听写
  */
+@Deprecated
 public class IatClientApp {
   private static final String appId = "XXX"; // 在控制台-我的应用获取
   private static final String apiSecret = "XXXX"; // 在控制台-我的应用-语音听写（流式版）获取

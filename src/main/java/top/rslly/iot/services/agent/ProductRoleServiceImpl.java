@@ -31,6 +31,7 @@ import top.rslly.iot.models.ProductRoleEntity;
 import top.rslly.iot.models.WxUserEntity;
 import top.rslly.iot.param.prompt.ProductRoleDescription;
 import top.rslly.iot.param.request.ProductRole;
+import top.rslly.iot.param.response.ProductRoleResponse;
 import top.rslly.iot.services.agent.ProductRoleService;
 import top.rslly.iot.services.UserConfigServiceImpl;
 import top.rslly.iot.services.AdminConfigServiceImpl;
@@ -46,6 +47,8 @@ import jakarta.annotation.Resource;
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 @Slf4j
@@ -125,9 +128,6 @@ public class ProductRoleServiceImpl implements ProductRoleService {
       result = new ArrayList<>();
       var wxBindProductResponseList =
           wxProductBindRepository.findAllByAppidAndOpenid(appid, openid);
-      if (wxBindProductResponseList.isEmpty()) {
-        return ResultTool.fail(ResultCode.COMMON_FAIL);
-      }
       for (var s : wxBindProductResponseList) {
         List<ProductRoleEntity> productRoleEntities =
             productRoleRepository.findAllByProductId(s.getProductId());
@@ -141,9 +141,6 @@ public class ProductRoleServiceImpl implements ProductRoleService {
       int userId = userList.get(0).getId();
       result = new ArrayList<>();
       var userProductBindEntityList = userProductBindRepository.findAllByUserId(userId);
-      if (userProductBindEntityList.isEmpty()) {
-        return ResultTool.fail(ResultCode.COMMON_FAIL);
-      }
       for (var s : userProductBindEntityList) {
         List<ProductRoleEntity> productRoleEntities =
             productRoleRepository.findAllByProductId(s.getProductId());
@@ -153,9 +150,17 @@ public class ProductRoleServiceImpl implements ProductRoleService {
       result = productRoleRepository.findAll();
     }
     if (result.isEmpty()) {
-      return ResultTool.fail(ResultCode.COMMON_FAIL);
-    } else
-      return ResultTool.success(result);
+      return ResultTool.success(List.of());
+    }
+    List<Integer> productIds = result.stream().map(ProductRoleEntity::getProductId)
+        .distinct().toList();
+    Map<Integer, String> productNames = productRepository.findAllByIdIn(productIds).stream()
+        .filter(product -> product.getProductName() != null)
+        .collect(Collectors.toMap(ProductEntity::getId, ProductEntity::getProductName));
+    return ResultTool.success(result.stream().map(entry -> new ProductRoleResponse(entry.getId(),
+        entry.getProductId(), productNames.get(entry.getProductId()), entry.getAssistantName(),
+        entry.getUserName(), entry.getRole(), entry.getRoleIntroduction(), entry.getVoice()))
+        .toList());
   }
 
   @Override

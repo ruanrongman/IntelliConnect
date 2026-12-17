@@ -6,7 +6,7 @@
           <template #title>
             <div class="card-title">
               <DesktopOutlined />
-              <span>设备数</span>
+              <span>小智设备数</span>
             </div>
           </template>
           <a-statistic 

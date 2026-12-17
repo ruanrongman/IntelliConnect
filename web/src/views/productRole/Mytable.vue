@@ -1,9 +1,13 @@
 <template>      
-  <div class="table-container">      
+  <div class="table-container">
+    <a-alert v-if="loadError" :message="loadError" type="error" show-icon />
     <a-table       
       :columns="columns"       
-      :data-source="dataSource"       
-      :pagination="pagination"      
+      :data-source="filteredRecords"
+      :pagination="pagination"
+      :loading="loading"
+      row-key="id"
+      @change="changePage"
       class="custom-table"      
     >      
       <template #action="{ record }">      
@@ -309,8 +313,9 @@
     
     
 <script setup>      
-import { ref, onMounted, onUnmounted, computed } from 'vue';      
+import { ref, onMounted, onUnmounted, computed, reactive, watch } from 'vue';
 import { message } from 'ant-design-vue'      
+import { confirmDeletion } from '@/utils/confirmDeletion'
 import { getProductRole, deleteProductRole, putProductRole } from '@/api/productRole';      
 import { getProductVoiceDiy, postProductVoiceDiy, deleteProductVoiceDiy } from '@/api/productVoiceDiy';      
 import { useRouter } from 'vue-router'      
@@ -418,14 +423,31 @@ const formRules = {
   ]  
 }  
     
-const pagination = {      
-  pageSize: 5,      
-};      
-    
-    
-const dataSource = ref([]);      
-    
-    
+const pagination = reactive({ current: 1, pageSize: 5 })
+const dataSource = ref([])
+const loading = ref(false)
+const loadError = ref('')
+const props = defineProps({ productId: Number })
+const filteredRecords = computed(() =>
+  props.productId == null
+    ? dataSource.value
+    : dataSource.value.filter((record) => record.productId === props.productId),
+)
+
+watch(() => props.productId, () => {
+  pagination.current = 1
+})
+
+watch(() => filteredRecords.value.length, (total) => {
+  const lastPage = Math.max(1, Math.ceil(total / pagination.pageSize))
+  pagination.current = Math.min(pagination.current, lastPage)
+})
+
+function changePage({ current, pageSize }) {
+  pagination.current = pagination.pageSize === pageSize ? current : 1
+  pagination.pageSize = pageSize
+}
+
 const columns = [      
   {      
     title: '产品ID',      
@@ -433,6 +455,12 @@ const columns = [
     key: 'productId',      
     width: 100,  
   },      
+  {
+    title: '产品名称',
+    dataIndex: 'productName',
+    key: 'productName',
+    width: 160,
+  },
   {      
     title: '助手名称',      
     dataIndex: 'assistantName',      
@@ -477,48 +505,46 @@ const columns = [
 ];      
     
     
-let intervalId;      
-    
-    
-onMounted(() => {      
-  fetchProductRole();      
-  intervalId = setInterval(fetchProductRole, 1000);      
-});      
-    
-    
-onUnmounted(() => {      
-  clearInterval(intervalId);      
-});      
-    
-    
-const fetchProductRole = () => {      
-  getProductRole()      
-    .then((res) => {      
-      const { data, errorCode } = res.data;      
-      if(errorCode == 2001){      
-        router.push('/login')      
-      }      
-      if(errorCode == 200 && data && Array.isArray(data)){      
-        dataSource.value = data.map((item, index) => ({      
-          key: index,      
-          id: item.id,      
-          productId: item.productId,      
-          assistantName: item.assistantName,      
-          userName: item.userName,    
-          role: item.role,    
-          roleIntroduction: item.roleIntroduction,    
-          voice: item.voice    
-        }));      
-      } else {      
-        dataSource.value = [];      
-      }      
-    })      
-    .catch((err) => {      
-      console.error('获取产品角色数据失败:', err);    
-      message.error('获取数据失败');    
-    });      
-};      
-  
+let intervalId
+let requestSequence = 0
+let requestPending = false
+
+onMounted(() => {
+  fetchProductRole()
+  intervalId = setInterval(() => {
+    if (!requestPending) fetchProductRole(false)
+  }, 1000)
+})
+
+onUnmounted(() => {
+  clearInterval(intervalId)
+  requestSequence += 1
+})
+
+async function fetchProductRole(showLoading = true) {
+  const requestId = ++requestSequence
+  requestPending = true
+  if (showLoading) loading.value = true
+  try {
+    const { data: result } = await getProductRole()
+    if (requestId !== requestSequence) return
+    if (result.errorCode !== 200) {
+      throw new Error(result.errorMsg || '获取产品角色失败')
+    }
+    dataSource.value = result.data
+    loadError.value = ''
+  } catch (error) {
+    if (requestId === requestSequence && showLoading) {
+      loadError.value = error.message || '获取产品角色失败'
+    }
+  } finally {
+    if (requestId === requestSequence) {
+      requestPending = false
+      loading.value = false
+    }
+  }
+}
+
 // 处理编辑按钮点击  
 const handleEdit = async (record) => {  
   try {  
@@ -754,26 +780,22 @@ const forceCloseModal = () => {
 }  
     
     
-const handleDelete = (record) => {      
-  console.log('Deleting record:', record);      
-  deleteProductRole({ id: record.id })    
-    .then((res) => {      
-      const { data, errorCode } = res.data;      
-      if(errorCode == 200){      
-        message.success("删除成功");    
-        fetchProductRole();      
-      } else if(errorCode == 2001){      
-        router.push('/login')      
-      } else {    
-        message.error('删除失败');    
-      }    
-      console.log(data)      
-    })      
-    .catch((err) => {      
-      console.error('删除失败:', err);    
-      message.error('删除失败');    
-    });      
-};      
+function handleDelete({ id, productId, productName }) {
+  const product = productName ? '「' + productName + '」' : ' ID 为 ' + productId + ' 的产品'
+  confirmDeletion(product + '的角色配置', async () => {
+    try {
+      const { data } = await deleteProductRole({ id })
+      if (data.errorCode === 200) {
+        message.success('删除成功')
+        fetchProductRole()
+      } else {
+        message.error(data.errorMsg || '删除失败')
+      }
+    } catch {
+      message.error('删除失败，请重试')
+    }
+  })
+}
 </script>      
     
     

@@ -2,6 +2,7 @@
   <a-space wrap>
     <a-button type="primary" @click="openForm(false)">新建配置</a-button>
     <a-button @click="openForm(true)">手动添加设备</a-button>
+    <BatchBindDevices @created="emit('created')" />
   </a-space>
 
   <a-modal
@@ -60,6 +61,7 @@ import { reactive, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { getProduct } from '@/api/product'
 import { postXiaoZhiManager } from '@/api/xiaoZhi'
+import BatchBindDevices from './BatchBindDevices.vue'
 
 const emit = defineEmits(['created'])
 const visible = ref(false)

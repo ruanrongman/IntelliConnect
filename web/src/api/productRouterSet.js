@@ -1,5 +1,12 @@
 import request from '@/utils/request'
 
+export const getProductRouterSetPage = (params) =>
+  request({
+    url: '/api/v2/productRouterSet/page',
+    method: 'get',
+    params,
+  })
+
 export const getProductRouterSet = () =>
   request({
     url: '/api/v2/productRouterSet',

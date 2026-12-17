@@ -21,6 +21,8 @@ package top.rslly.iot.dao;
 
 import jakarta.transaction.Transactional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import top.rslly.iot.models.ProductSkillsEntity;
 
 import java.util.List;
@@ -29,6 +31,8 @@ public interface ProductSkillsRepository extends JpaRepository<ProductSkillsEnti
   List<ProductSkillsEntity> findAllById(int id);
 
   List<ProductSkillsEntity> findAllByProductId(int productId);
+
+  Page<ProductSkillsEntity> findAllByProductIdIn(List<Integer> productIds, Pageable pageable);
 
   List<ProductSkillsEntity> findAllByProductIdAndName(int productId, String name);
 

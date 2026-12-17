@@ -1,5 +1,16 @@
 import request from '@/utils/request'
 
+const importUrl = '/api/v2/xiaozhi/otaManage/import'
+
+export const getXiaoZhiImportTemplate = () =>
+  request({ url: `${importUrl}/template`, responseType: 'blob' })
+
+export function importXiaoZhiDevices(file) {
+  const data = new FormData()
+  data.append('file', file)
+  return request({ url: importUrl, method: 'post', data })
+}
+
 export const getXiaoZhiManager = (data) =>
   request({
     url: '/api/v2/xiaozhi/otaManage',

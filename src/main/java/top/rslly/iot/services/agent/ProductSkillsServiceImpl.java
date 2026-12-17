@@ -24,12 +24,19 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import top.rslly.iot.dao.*;
 import top.rslly.iot.models.McpServerEntity;
 import top.rslly.iot.models.ProductSkillsEntity;
-import top.rslly.iot.models.WxUserEntity;
+import top.rslly.iot.models.WxProductBindEntity;
+import top.rslly.iot.models.UserProductBindEntity;
+import top.rslly.iot.models.ProductEntity;
+import top.rslly.iot.param.response.ProductSkillsResponse;
 import top.rslly.iot.param.prompt.ClaudeSkillMeta;
 import top.rslly.iot.param.request.ProductSkills;
 import top.rslly.iot.utility.ClaudeSkillMarkdownParser;
@@ -48,9 +55,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -83,6 +90,8 @@ public class ProductSkillsServiceImpl implements ProductSkillsService {
   private WxUserRepository wxUserRepository;
   @Resource
   private UserRepository userRepository;
+  @Resource
+  private ProductRepository productRepository;
   @Autowired
   private JsExecuteTool jsExecuteTool;
   @Value("${ota.bin.path}")
@@ -132,52 +141,72 @@ public class ProductSkillsServiceImpl implements ProductSkillsService {
   }
 
   @Override
+  @Transactional(readOnly = true)
   public JsonResult<?> getProductSkill(String token) {
-    String token_deal = token.replace(JwtTokenUtil.TOKEN_PREFIX, "");
-    String role = JwtTokenUtil.getUserRole(token_deal);
-    String username = JwtTokenUtil.getUsername(token_deal);
-    List<ProductSkillsEntity> result;
-    if (role.equals("ROLE_" + "wx_user")) {
-      if (wxUserRepository.findAllByName(username).isEmpty()) {
-        return ResultTool.fail(ResultCode.COMMON_FAIL);
-      }
-      List<WxUserEntity> wxUserEntityList = wxUserRepository.findAllByName(username);
-      String appid = wxUserEntityList.get(0).getAppid();
-      String openid = wxUserEntityList.get(0).getOpenid();
-      result = new ArrayList<>();
-      var wxBindProductResponseList =
-          wxProductBindRepository.findAllByAppidAndOpenid(appid, openid);
-      if (wxBindProductResponseList.isEmpty()) {
-        return ResultTool.fail(ResultCode.COMMON_FAIL);
-      }
-      for (var s : wxBindProductResponseList) {
-        List<ProductSkillsEntity> productSkillsEntityList =
-            productSkillsRepository.findAllByProductId(s.getProductId());
-        result.addAll(productSkillsEntityList);
-      }
-    } else if (!role.equals("[ROLE_admin]")) {
-      var userList = userRepository.findAllByUsername(username);
-      if (userList.isEmpty()) {
-        return ResultTool.fail(ResultCode.COMMON_FAIL);
-      }
-      int userId = userList.get(0).getId();
-      result = new ArrayList<>();
-      var userProductBindEntityList = userProductBindRepository.findAllByUserId(userId);
-      if (userProductBindEntityList.isEmpty()) {
-        return ResultTool.fail(ResultCode.COMMON_FAIL);
-      }
-      for (var s : userProductBindEntityList) {
-        List<ProductSkillsEntity> productSkillsEntityList =
-            productSkillsRepository.findAllByProductId(s.getProductId());
-        result.addAll(productSkillsEntityList);
-      }
-    } else {
-      result = productSkillsRepository.findAll();
+    return getProductSkill(token, Pageable.unpaged(), null);
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public JsonResult<?> getProductSkillPage(String token, int pageNum, int pageSize,
+      Integer productId) {
+    if (pageNum < 1 || pageSize < 1
+        || (productId != null && productId < 1)
+        || (long) (pageNum - 1) * pageSize > Integer.MAX_VALUE) {
+      return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
-    if (result.isEmpty()) {
-      return ResultTool.fail(ResultCode.COMMON_FAIL);
-    } else
-      return ResultTool.success(result);
+    Pageable pageable = PageRequest.of(pageNum - 1, pageSize, Sort.by("id"));
+    return getProductSkill(token, pageable, productId);
+  }
+
+  private JsonResult<?> getProductSkill(String token, Pageable pageable, Integer productId) {
+    String tokenDeal = token.replace(JwtTokenUtil.TOKEN_PREFIX, "");
+    String role = JwtTokenUtil.getUserRole(tokenDeal);
+    String username = JwtTokenUtil.getUsername(tokenDeal);
+    boolean admin = "[ROLE_admin]".equals(role);
+    List<Integer> productIds = List.of();
+    if ("ROLE_wx_user".equals(role)) {
+      var users = wxUserRepository.findAllByName(username);
+      if (users.isEmpty()) {
+        return ResultTool.fail(ResultCode.COMMON_FAIL);
+      }
+      var user = users.getFirst();
+      productIds =
+          wxProductBindRepository.findAllByAppidAndOpenid(user.getAppid(), user.getOpenid())
+              .stream().map(WxProductBindEntity::getProductId).distinct().toList();
+    } else if (!admin) {
+      var users = userRepository.findAllByUsername(username);
+      if (users.isEmpty()) {
+        return ResultTool.fail(ResultCode.COMMON_FAIL);
+      }
+      productIds = userProductBindRepository.findAllByUserId(users.getFirst().getId())
+          .stream().map(UserProductBindEntity::getProductId).distinct().toList();
+    }
+
+    if (productId != null) {
+      productIds = admin || productIds.contains(productId) ? List.of(productId) : List.of();
+    }
+
+    Page<ProductSkillsEntity> entries;
+    if (admin && productId == null) {
+      entries = productSkillsRepository.findAll(pageable);
+    } else {
+      entries = productIds.isEmpty() ? Page.empty(pageable)
+          : productSkillsRepository.findAllByProductIdIn(productIds, pageable);
+    }
+    if (entries.isEmpty()) {
+      return ResultTool.success(pageable.isPaged() ? entries : List.of());
+    }
+    List<Integer> pageProductIds = entries.stream().map(ProductSkillsEntity::getProductId)
+        .distinct().toList();
+    Map<Integer, String> productNames = productRepository.findAllByIdIn(pageProductIds).stream()
+        .filter(product -> product.getProductName() != null)
+        .collect(Collectors.toMap(ProductEntity::getId, ProductEntity::getProductName));
+    Page<ProductSkillsResponse> result =
+        entries.map(entry -> new ProductSkillsResponse(entry.getId(), entry.getProductId(),
+            productNames.get(entry.getProductId()), entry.getName(), entry.getDescription(),
+            entry.getFilePath()));
+    return ResultTool.success(pageable.isPaged() ? result : result.getContent());
   }
 
   @Override

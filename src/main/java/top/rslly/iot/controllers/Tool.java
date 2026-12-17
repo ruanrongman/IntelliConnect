@@ -22,6 +22,7 @@ package top.rslly.iot.controllers;
 import io.swagger.v3.oas.annotations.Operation;
 import org.eclipse.paho.client.mqttv3.MqttException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -82,6 +83,8 @@ public class Tool {
   private OtaPassiveServiceImpl otaPassiveService;
   @Autowired
   private OtaXiaozhiServiceImpl otaXiaozhiService;
+  @Autowired
+  private OtaXiaozhiImportService otaXiaozhiImportService;
   @Autowired
   private KnowledgeChatServiceImpl knowledgeChatService;
   @Autowired
@@ -517,6 +520,26 @@ public class Tool {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
     return otaXiaozhiService.bindDevice(otaXiaozhi, header);
+  }
+
+  @Operation(summary = "下载小智设备批量绑定模板")
+  @RequestMapping(value = "/xiaozhi/otaManage/import/template", method = RequestMethod.GET)
+  public ResponseEntity<byte[]> downloadXiaoZhiImportTemplate() throws IOException {
+    return ResponseEntity.ok()
+        .contentType(MediaType.parseMediaType(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+        .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+            .filename("小智设备批量绑定模板.xlsx", StandardCharsets.UTF_8).build().toString())
+        .body(otaXiaozhiImportService.createTemplate());
+  }
+
+  @Operation(summary = "批量绑定小智设备")
+  @RequestMapping(value = "/xiaozhi/otaManage/import", method = RequestMethod.POST,
+      consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+  public JsonResult<?> importXiaoZhiDevices(
+      @RequestPart(value = "file", required = false) MultipartFile file,
+      @RequestHeader("Authorization") String header) {
+    return otaXiaozhiImportService.importDevices(file, header);
   }
 
   @RequestMapping(value = "/xiaozhi/otaManage", method = RequestMethod.DELETE)
@@ -1056,6 +1079,15 @@ public class Tool {
     return productSkillsService.getProductSkill(header);
   }
 
+  @Operation(summary = "分页获取产品技能")
+  @RequestMapping(value = "/productSkills/page", method = RequestMethod.GET)
+  public JsonResult<?> getProductSkillPage(@RequestHeader("Authorization") String header,
+      @RequestParam("pageNum") @Min(1) int pageNum,
+      @RequestParam("pageSize") @Min(1) int pageSize,
+      @RequestParam(value = "productId", required = false) @Min(1) Integer productId) {
+    return productSkillsService.getProductSkillPage(header, pageNum, pageSize, productId);
+  }
+
   @Operation(summary = "添加产品技能", description = "上传产品技能文件")
   @RequestMapping(value = "/productSkills", method = RequestMethod.POST,
       consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -1090,6 +1122,15 @@ public class Tool {
   public JsonResult<?> getProductAsr(@RequestHeader("Authorization") String header) {
 
     return productAsrService.getProductAsr(header);
+  }
+
+  @Operation(summary = "分页获取产品 ASR 配置")
+  @RequestMapping(value = "/productAsr/page", method = RequestMethod.GET)
+  public JsonResult<?> getProductAsrPage(@RequestHeader("Authorization") String header,
+      @RequestParam("pageNum") @Min(1) int pageNum,
+      @RequestParam("pageSize") @Min(1) int pageSize,
+      @RequestParam(value = "productId", required = false) @Min(1) Integer productId) {
+    return productAsrService.getProductAsrPage(header, pageNum, pageSize, productId);
   }
 
   @Operation(summary = "添加产品ASR配置", description = "添加产品ASR配置")

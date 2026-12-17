@@ -1,5 +1,12 @@
 import request from '@/utils/request'
 
+export const getProductSkillPage = (params) =>
+  request({
+    url: '/api/v2/productSkills/page',
+    method: 'get',
+    params,
+  })
+
 
 // 获取产品技能列表
 export const getProductSkill = () => {

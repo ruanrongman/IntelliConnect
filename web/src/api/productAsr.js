@@ -1,5 +1,12 @@
 import request from '@/utils/request'
 
+export const getProductAsrPage = (params) =>
+  request({
+    url: '/api/v2/productAsr/page',
+    method: 'get',
+    params,
+  })
+
 
 export const getProductAsr = (params) =>
   request({

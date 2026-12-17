@@ -69,6 +69,7 @@ import { postProductAsr } from '@/api/productAsr';
 import { getProduct } from '@/api/product';
 import { asrOptions, getAsrHint } from './asrOptions'
 
+const emit = defineEmits(['created'])
 const visible = ref(false);
 const options = ref([]);
 
@@ -123,7 +124,7 @@ const handleSubmit = () => {
         console.log("error");
       } else {
         message.success("创建成功!");
-        console.log(data);
+        emit('created');
         // 重置表单
         formState.productId = '';
         formState.asrName = '';

@@ -32,6 +32,8 @@ public interface ProductRouterSetService {
 
   JsonResult<?> getProductRouterSet(String token);
 
+  JsonResult<?> getProductRouterSetPage(String token, int pageNum, int pageSize, Integer productId);
+
   JsonResult<?> postProductRouterSet(ProductRouterSet productRouterSet, boolean createOnly);
 
   JsonResult<?> updateProductRouterSet(int id, ProductRouterSet productRouterSet);

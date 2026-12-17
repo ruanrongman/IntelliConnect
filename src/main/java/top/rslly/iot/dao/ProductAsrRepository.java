@@ -20,6 +20,8 @@
 package top.rslly.iot.dao;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import top.rslly.iot.models.ProductAsrEntity;
@@ -31,6 +33,8 @@ public interface ProductAsrRepository extends JpaRepository<ProductAsrEntity, Lo
   List<ProductAsrEntity> findAllById(int id);
 
   List<ProductAsrEntity> findAllByProductId(int productId);
+
+  Page<ProductAsrEntity> findAllByProductIdIn(List<Integer> productIds, Pageable pageable);
 
   @Transactional
   List<ProductAsrEntity> deleteAllById(int id);

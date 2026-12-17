@@ -48,7 +48,7 @@
 
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
-import { message } from 'ant-design-vue'
+import { message, Upload } from 'ant-design-vue'
 import { PlusOutlined, UploadOutlined } from '@ant-design/icons-vue'
 import { addProductSkill } from '@/api/productSkills'
 import { getProduct } from '@/api/product'
@@ -59,7 +59,6 @@ const router = useRouter()
 const visible = ref(false)
 const submitLoading = ref(false)
 const options = ref([])
-const selectedFile = ref(null)
 
 const formState = reactive({
   productId: undefined,
@@ -67,6 +66,8 @@ const formState = reactive({
 })
 
 // Fetch products for dropdown
+const emit = defineEmits(['created'])
+
 const fetchProducts = () => {
   getProduct().then((res) => {
     const { data, errorCode } = res.data
@@ -90,7 +91,6 @@ onMounted(() => {
 const showModal = () => {
   formState.productId = undefined
   formState.file = []
-  selectedFile.value = null
   visible.value = true
 }
 
@@ -99,7 +99,7 @@ const beforeUpload = (file) => {
   const isLt50M = file.size / 1024 / 1024 < 50
   if (!isLt50M) {
     message.error('文件大小不能超过50MB')
-    return false
+    return Upload.LIST_IGNORE
   }
 
   // Check file type
@@ -107,12 +107,9 @@ const beforeUpload = (file) => {
   const allowedExtensions = ['.md', '.zip']
   if (!allowedExtensions.includes(fileExtension)) {
     message.error('只允许上传 Markdown (.md) 文件或 zip 技能包')
-    return false
+    return Upload.LIST_IGNORE
   }
 
-  // Store the file object
-  selectedFile.value = file
-  formState.file = [file]
   return false // Prevent auto upload
 }
 
@@ -120,10 +117,10 @@ const handleCancel = () => {
   visible.value = false
   formState.productId = undefined
   formState.file = []
-  selectedFile.value = null
 }
 
 const handleSubmit = async () => {
+  if (submitLoading.value) return
   if (!formState.productId) {
     message.error('请选择产品')
     return
@@ -147,10 +144,9 @@ const handleSubmit = async () => {
       visible.value = false
       formState.productId = undefined
       formState.file = []
-      selectedFile.value = null
-      // Data will be refreshed automatically by the table component
+      emit('created')
     } else {
-      message.error(response.data.message || '操作失败')
+      message.error(response.data.errorMsg || '操作失败')
     }
   } catch (error) {
     console.error('Error submitting skill:', error)

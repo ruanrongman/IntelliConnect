@@ -30,6 +30,8 @@ public interface ProductAsrService {
 
   JsonResult<?> getProductAsr(String token);
 
+  JsonResult<?> getProductAsrPage(String token, int pageNum, int pageSize, Integer productId);
+
   JsonResult<?> addProductAsr(ProductAsrParam param);
 
   JsonResult<?> updateProductAsr(ProductAsrParam param);

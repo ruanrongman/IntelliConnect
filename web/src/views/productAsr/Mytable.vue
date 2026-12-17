@@ -1,9 +1,13 @@
 <template>
   <div class="table-container">
+    <a-alert v-if="loadError" :message="loadError" type="error" show-icon />
     <a-table
       :columns="columns"
       :data-source="dataSource"
       :pagination="pagination"
+      :loading="loading"
+      row-key="id"
+      @change="changePage"
       class="custom-table"
     >
       <template #action="{ record }">
@@ -100,9 +104,10 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue';
+import { ref } from 'vue';
 import { message, Modal } from 'ant-design-vue'
-import { getProductAsr, deleteProductAsr, putProductAsr } from '@/api/productAsr';
+import { getProductAsrPage, deleteProductAsr, putProductAsr } from '@/api/productAsr';
+import { useProductTablePage } from '@/hooks/useProductTablePage'
 import { useRouter } from 'vue-router'
 import { DeleteOutlined, EditOutlined, SaveOutlined } from '@ant-design/icons-vue'
 import { asrOptions, getAsrHint } from './asrOptions'
@@ -131,11 +136,17 @@ const editForm = ref({
   providerName: ''
 })
 
-const pagination = {
-  pageSize: 10,
-};
+const {
+  records: dataSource,
+  pagination,
+  loading,
+  loadError,
+  changePage,
+  filterByProduct,
+  refresh: fetchProductAsr,
+} = useProductTablePage(getProductAsrPage, 10)
 
-const dataSource = ref([]);
+defineExpose({ refresh: fetchProductAsr, filterByProduct })
 
 const columns = [
   {
@@ -179,43 +190,6 @@ const columns = [
     fixed: 'right',
   },
 ];
-
-let intervalId;
-
-onMounted(() => {
-  fetchProductAsr();
-  intervalId = setInterval(fetchProductAsr, 1000);
-});
-
-onUnmounted(() => {
-  clearInterval(intervalId);
-});
-
-const fetchProductAsr = () => {
-  getProductAsr()
-    .then((res) => {
-      const { data, errorCode } = res.data;
-      if (errorCode == 2001) {
-        router.push('/login')
-      }
-      if (errorCode == 200 && data && Array.isArray(data)) {
-        dataSource.value = data.map((item, index) => ({
-          key: index,
-          id: item.id,
-          productName: item.productName,
-          productId: item.productId,
-          asrName: item.asrName,
-          providerName: item.providerName,
-        }));
-      } else {
-        dataSource.value = [];
-      }
-    })
-    .catch((err) => {
-      console.error('获取ASR配置数据失败:', err);
-      message.error('获取数据失败');
-    });
-};
 
 // 处理编辑按钮点击
 const handleEdit = async (record) => {

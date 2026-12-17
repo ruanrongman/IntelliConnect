@@ -1,18 +1,17 @@
 <template>
   <div class="table-container">
+    <a-alert v-if="loadError" :message="loadError" type="error" show-icon />
     <a-table
       :columns="columns"
-      :data-source="dataSource"
+      :data-source="records"
       :pagination="pagination"
       :loading="loading"
+      row-key="id"
       class="custom-table"
+      @change="changePage"
     >
-      <template #action="{ record }">
-        <a-button
-          type="link"
-          danger
-          @click="handleDelete(record)"
-        >
+      <template #bodyCell="{ column, record }">
+        <a-button v-if="column.key === 'action'" type="link" danger @click="handleDelete(record)">
           <template #icon><DeleteOutlined /></template>
           删除
         </a-button>
@@ -22,116 +21,45 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
 import { message, Modal } from 'ant-design-vue'
 import { DeleteOutlined } from '@ant-design/icons-vue'
-import { getProductSkill, deleteProductSkill } from '@/api/productSkills'
-import { useRouter } from 'vue-router'
+import { getProductSkillPage, deleteProductSkill } from '@/api/productSkills'
+import { useProductTablePage } from '@/hooks/useProductTablePage'
 
-const router = useRouter()
-const emit = defineEmits(['refresh'])
+const { records, pagination, loading, loadError, changePage, filterByProduct, refresh } =
+  useProductTablePage(getProductSkillPage, 10)
 
-const pagination = {
-  pageSize: 10,
-}
-
-const loading = ref(false)
-const dataSource = ref([])
+defineExpose({ refresh, filterByProduct })
 
 const columns = [
-  {
-    title: 'ID',
-    dataIndex: 'id',
-    key: 'id',
-    width: 80,
-  },
-  {
-    title: '产品ID',
-    dataIndex: 'productId',
-    key: 'productId',
-    width: 100,
-  },
-  {
-    title: '技能名称',
-    dataIndex: 'name',
-    key: 'name',
-  },
-  {
-    title: '描述',
-    dataIndex: 'description',
-    key: 'description',
-    ellipsis: true,
-  },
-  {
-    title: '文件路径',
-    dataIndex: 'filePath',
-    key: 'filePath',
-  },
-  {
-    title: '操作',
-    key: 'action',
-    width: 120,
-    slots: { customRender: 'action' },
-  },
+  { title: 'ID', dataIndex: 'id', width: 80 },
+  { title: '产品ID', dataIndex: 'productId', width: 100 },
+  { title: '产品名称', dataIndex: 'productName' },
+  { title: '技能名称', dataIndex: 'name' },
+  { title: '描述', dataIndex: 'description', ellipsis: true },
+  { title: '文件路径', dataIndex: 'filePath' },
+  { title: '操作', key: 'action', width: 120 },
 ]
 
-let intervalId
-
-onMounted(() => {
-  fetchData()
-  intervalId = setInterval(fetchData, 1000) // 每 10 秒刷新一次数据
-})
-
-onUnmounted(() => {
-  clearInterval(intervalId)
-})
-
-const fetchData = async () => {
-  // Don't show loading for interval refreshes
-  // loading.value = true
-  try {
-    const res = await getProductSkill()
-    const { data, errorCode } = res.data
-
-    if (errorCode === 2001) {
-      router.push('/login')
-    } else if (errorCode === 200) {
-      dataSource.value = data || [] // Handle empty data
-    } else {
-      // For any other error codes, check if it's just no data found
-      // COMMON_FAIL (4000) might mean no data, so treat as empty list
-      dataSource.value = [] // Show empty table instead of error
-    }
-  } catch (err) {
-    console.error('Error fetching skills:', err)
-    // message.error('获取技能列表时出错')
-  } finally {
-    // loading.value = false
-  }
-}
-
-const handleDelete = (record) => {
+function handleDelete(record) {
   Modal.confirm({
     title: '确认删除',
-    content: `确定要删除技能 "${record.name}" 吗？`,
+    content: '确定要删除技能 "' + record.name + '"？',
     okText: '确认',
     cancelText: '取消',
     onOk: async () => {
       try {
-        const res = await deleteProductSkill(record.id)
-        const { errorCode } = res.data
-
-        if (errorCode === 200) {
+        const { data } = await deleteProductSkill(record.id)
+        if (data.errorCode === 200) {
           message.success('删除成功')
-          fetchData() // Refresh data after deletion
+          refresh()
         } else {
           message.error('删除失败')
         }
-      } catch (err) {
-        console.error('Error deleting skill:', err)
+      } catch {
         message.error('删除时出错')
       }
-    }
+    },
   })
 }
 </script>

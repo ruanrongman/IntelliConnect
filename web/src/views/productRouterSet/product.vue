@@ -22,7 +22,7 @@
         name="productId"
         :rules="[{ required: true, message: '请选择产品' }]"
       >
-        <a-input v-if="editing" :value="formState.productId" disabled />
+        <a-input v-if="editing" :value="record.productName || formState.productId" disabled />
         <a-select
           v-else
           v-model:value="formState.productId"
@@ -57,25 +57,26 @@
 import { computed, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { getProduct } from '@/api/product'
-import { postProductRouterSet, updateProductRouterSet } from '@/api/productRouterSet'
+import {
+  getProductRouterSet, postProductRouterSet, updateProductRouterSet,
+} from '@/api/productRouterSet'
 
 const props = defineProps({
   open: Boolean,
   record: { type: Object, default: null },
-  configuredProducts: { type: Array, required: true },
 })
 const emit = defineEmits(['update:open', 'refresh'])
 
 const formState = ref({})
 const products = ref([])
+const configuredProducts = ref(new Set())
 const loadingProducts = ref(false)
 const saving = ref(false)
 const editing = computed(() => props.record !== null)
 
 const options = computed(() => {
-  const configured = new Set(props.configuredProducts)
   return products.value
-    .filter((product) => !configured.has(product.id))
+    .filter((product) => !configuredProducts.value.has(product.id))
     .map((product) => ({ value: product.id, label: product.productName }))
 })
 
@@ -94,18 +95,22 @@ watch(
       active = false
     })
     products.value = []
+    configuredProducts.value = new Set()
     loadingProducts.value = true
-    getProduct()
-      .then(({ data }) => {
+    Promise.all([getProduct(), getProductRouterSet()])
+      .then(([{ data: productsResult }, { data: configsResult }]) => {
         if (!active) return
-        if (data.errorCode === 200) {
-          products.value = data.data ?? []
-        } else {
-          message.error('获取产品列表失败')
+        if (productsResult.errorCode !== 200) {
+          throw new Error('获取产品列表失败')
         }
+        if (configsResult.errorCode !== 200) {
+          throw new Error('获取语义路由配置失败')
+        }
+        products.value = productsResult.data ?? []
+        configuredProducts.value = new Set((configsResult.data ?? []).map(({ productId }) => productId))
       })
-      .catch(() => {
-        if (active) message.error('获取产品列表失败')
+      .catch((error) => {
+        if (active) message.error(error.message || '获取产品列表失败')
       })
       .finally(() => {
         if (active) loadingProducts.value = false
@@ -135,6 +140,7 @@ async function save({ productId, prompt }) {
         : await updateProductRouterSet(id, payload)
     if (data.errorCode === 3005) {
       message.warning('该产品已有语义路由配置，请在列表中修改')
+      configuredProducts.value.add(productId)
       formState.value.productId = undefined
       emit('refresh')
       return

@@ -23,6 +23,7 @@ import cn.hutool.captcha.generator.RandomGenerator;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import com.alibaba.fastjson.serializer.SerializerFeature;
+import com.google.common.util.concurrent.Striped;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,7 +33,10 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import top.rslly.iot.dao.*;
 import top.rslly.iot.models.OtaXiaozhiEntity;
 import top.rslly.iot.models.ProductEntity;
@@ -59,7 +63,9 @@ import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.locks.Lock;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -70,6 +76,10 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
   private static final Pattern MAC_PATTERN = Pattern.compile("([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}");
   private static final Pattern BINDING_CODE_PATTERN = Pattern.compile("[0-9]{6}");
 
+  private final Striped<Lock> bindingLocks = Striped.lock(64);
+
+  @Resource
+  private PlatformTransactionManager transactionManager;
   @Resource
   private OtaXiaozhiRepository otaXiaozhiRepository;
   @Resource
@@ -264,7 +274,6 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
   }
 
   @Override
-  @Transactional(rollbackFor = Exception.class)
   public JsonResult<?> bindDevice(OtaXiaozhi otaXiaozhi, String token) {
     int productId = otaXiaozhi.getProductId();
     if (productRepository.findAllById(productId).isEmpty()) {
@@ -272,7 +281,7 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
     }
     String mac = otaXiaozhi.getMac() == null ? "" : otaXiaozhi.getMac().strip();
     if (!mac.isEmpty()) {
-      if (!MAC_PATTERN.matcher(mac).matches()) {
+      if (!isValidMac(mac)) {
         return ResultTool.fail(ResultCode.MAC_FORMAT_ERROR);
       }
     } else {
@@ -286,15 +295,30 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
       }
       mac = registeredDeviceId;
     }
-    if (!otaXiaozhiRepository.findAllByDeviceId(mac).isEmpty()) {
+
+    String deviceId = mac;
+    var lock = bindingLocks.get(deviceId.toLowerCase(Locale.ROOT));
+    var transaction = new TransactionTemplate(transactionManager);
+    transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    lock.lock();
+    try {
+      // Keep concurrent bindings for this device serialized through transaction commit.
+      return transaction.execute(status -> saveBinding(otaXiaozhi, deviceId, token));
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  private JsonResult<?> saveBinding(OtaXiaozhi otaXiaozhi, String deviceId, String token) {
+    if (!otaXiaozhiRepository.findAllByDeviceId(deviceId).isEmpty()) {
       return ResultTool.fail(ResultCode.ENTITY_EXIST);
     }
 
     String tokenDeal = token.replace(JwtTokenUtil.TOKEN_PREFIX, "");
     OtaXiaozhiEntity otaXiaozhiEntity = new OtaXiaozhiEntity();
-    otaXiaozhiEntity.setDeviceId(mac);
+    otaXiaozhiEntity.setDeviceId(deviceId);
     otaXiaozhiEntity.setNickName(otaXiaozhi.getNickName());
-    otaXiaozhiEntity.setProductId(productId);
+    otaXiaozhiEntity.setProductId(otaXiaozhi.getProductId());
     otaXiaozhiEntity.setUserName(JwtTokenUtil.getUsername(tokenDeal));
     otaXiaozhiEntity.setBoardType("未知");
     otaXiaozhiEntity.setBoardName("未知");
@@ -302,6 +326,10 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
     otaXiaozhiEntity.setRole(JwtTokenUtil.getUserRole(tokenDeal));
     var result = otaXiaozhiRepository.save(otaXiaozhiEntity);
     return ResultTool.success(result);
+  }
+
+  static boolean isValidMac(String mac) {
+    return MAC_PATTERN.matcher(mac).matches();
   }
 
   @Override

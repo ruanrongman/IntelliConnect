@@ -3,9 +3,11 @@
     <a-table
       :columns="columns"
       :data-source="records"
-      :pagination="{ pageSize: 5 }"
+      :pagination="pagination"
+      :loading="loading"
       row-key="id"
       class="custom-table"
+      @change="$emit('change', $event)"
     >
       <template #bodyCell="{ column, record }">
         <a-space v-if="column.key === 'action'">
@@ -13,7 +15,7 @@
             <template #icon><EditOutlined /></template>
             修改
           </a-button>
-          <a-button type="link" danger @click="$emit('delete', record.id)">
+          <a-button type="link" danger @click="$emit('delete', record)">
             <template #icon><DeleteOutlined /></template>
             删除
           </a-button>
@@ -26,11 +28,16 @@
 <script setup>
 import { DeleteOutlined, EditOutlined } from '@ant-design/icons-vue'
 
-defineProps({ records: { type: Array, required: true } })
-defineEmits(['edit', 'delete'])
+defineProps({
+  records: { type: Array, required: true },
+  pagination: { type: Object, required: true },
+  loading: Boolean,
+})
+defineEmits(['change', 'edit', 'delete'])
 
 const columns = [
   { title: '产品 ID', dataIndex: 'productId' },
+  { title: '产品名称', dataIndex: 'productName' },
   { title: '偏好设置', dataIndex: 'prompt' },
   { title: '操作', key: 'action', width: 160 },
 ]

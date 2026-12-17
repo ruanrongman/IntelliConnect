@@ -49,6 +49,8 @@ public interface ProductSkillsService {
 
   JsonResult<?> getProductSkill(String token);
 
+  JsonResult<?> getProductSkillPage(String token, int pageNum, int pageSize, Integer productId);
+
   JsonResult<?> addProductSkill(Integer productId, MultipartFile multipartFile);
 
   JsonResult<?> deleteProductSkill(int id);

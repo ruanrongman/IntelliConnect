@@ -33,6 +33,7 @@ import java.util.Objects;
 
 @Component
 @Slf4j
+@Deprecated
 public class TTsMarker {
   @Autowired
   private HttpRequestUtils httpRequestUtils;

@@ -146,9 +146,6 @@ public class ProductServiceImpl implements ProductService {
       result = new ArrayList<>();
       var wxBindProductResponseList =
           wxProductBindRepository.findAllByAppidAndOpenid(appid, openid);
-      if (wxBindProductResponseList.isEmpty()) {
-        return ResultTool.fail(ResultCode.COMMON_FAIL);
-      }
       for (var s : wxBindProductResponseList) {
         List<ProductEntity> productEntities = productRepository.findAllById(s.getProductId());
         result.addAll(productEntities);
@@ -161,9 +158,6 @@ public class ProductServiceImpl implements ProductService {
       int userId = userList.get(0).getId();
       result = new ArrayList<>();
       var userProductBindEntityList = userProductBindRepository.findAllByUserId(userId);
-      if (userProductBindEntityList.isEmpty()) {
-        return ResultTool.fail(ResultCode.COMMON_FAIL);
-      }
       for (var s : userProductBindEntityList) {
         List<ProductEntity> productEntities = productRepository.findAllById(s.getProductId());
         result.addAll(productEntities);
@@ -171,10 +165,7 @@ public class ProductServiceImpl implements ProductService {
     } else {
       result = productRepository.findAll();
     }
-    if (result.isEmpty()) {
-      return ResultTool.fail(ResultCode.COMMON_FAIL);
-    } else
-      return ResultTool.success(result);
+    return ResultTool.success(result);
   }
 
   @Override

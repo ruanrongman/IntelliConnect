@@ -568,6 +568,7 @@
 <script setup>    
 import { ref, onMounted, onUnmounted, computed } from 'vue';    
 import { message } from 'ant-design-vue'    
+import { confirmDeletion } from '@/utils/confirmDeletion'
 import { getProductPage, deleteProduct } from '@/api/product';    
 import { getMcpPointUrl, getMcpPointTools, updateMcpPointCompatibility } from '@/api/mcpPoint'
 import { getProductToolsBan, postProductToolsBan, deleteProductToolsBan } from '@/api/productToolsBan'; // 导入工具管理API
@@ -1698,27 +1699,24 @@ const copyToClipboard = async (text) => {
   }  
 }  
     
-const handleDelete = (record) => {    
-  // 实现删除功能    
-  console.log('Deleting record:', record);    
-  deleteProduct({id:record.id}).then((res) => {    
-      const { data, errorCode, errorMsg } = res.data;
-      if(errorCode==200){    
-        message.success("删除成功")    
-        fetchProduct()
-      }else if(errorCode==3002){    
-        message.warn(errorMsg || "删除失败，产品被绑定或者下面有物模型")
-      }else if(errorCode==2001){    
-        router.push('/login')    
-      }else{    
-        message.error("删除失败")    
-      }    
-      console.log(data)    
-    })    
-    .catch((err) => {    
-      console.log(err);    
-    });    
-};
+function handleDelete({ id, name }) {
+  const product = name ? '产品「' + name + '」' : ' ID 为 ' + id + ' 的产品'
+  confirmDeletion(product, async () => {
+    try {
+      const { data } = await deleteProduct({ id })
+      if (data.errorCode === 200) {
+        message.success('删除成功')
+        fetchProduct({ force: true })
+      } else if (data.errorCode === 3002) {
+        message.warning(data.errorMsg || '删除失败，产品被绑定或下面有物模型')
+      } else {
+        message.error(data.errorMsg || '删除失败')
+      }
+    } catch {
+      message.error('删除失败，请重试')
+    }
+  })
+}
 </script>    
     
     

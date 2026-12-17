@@ -584,6 +584,15 @@ public class Auth {
     return productRouterSetService.getProductRouterSet(header);
   }
 
+  @Operation(summary = "分页获取产品语义路由配置")
+  @RequestMapping(value = "/productRouterSet/page", method = RequestMethod.GET)
+  public JsonResult<?> getProductRouterSetPage(@RequestHeader("Authorization") String header,
+      @RequestParam("pageNum") @Min(1) int pageNum,
+      @RequestParam("pageSize") @Min(1) int pageSize,
+      @RequestParam(value = "productId", required = false) @Min(1) Integer productId) {
+    return productRouterSetService.getProductRouterSetPage(header, pageNum, pageSize, productId);
+  }
+
   @Operation(summary = "添加产品语义路由设置", description = "仅添加当前用户产品语义路由设置")
   @RequestMapping(value = "/productRouterSet", method = RequestMethod.POST)
   public JsonResult<?> postProductRouterSet(@Valid @RequestBody ProductRouterSet productRouterSet,

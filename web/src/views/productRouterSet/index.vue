@@ -4,13 +4,21 @@
     <div class="product-content">
       <div class="action-bar">
         <a-button type="primary" @click="openEditor()">新建配置</a-button>
+        <ProductFilter id="router-product-filter" omit-label @change="filterByProduct" />
       </div>
-      <Mytable :records="records" @edit="openEditor" @delete="removeConfig" />
+      <a-alert v-if="loadError" :message="loadError" type="error" show-icon />
+      <Mytable
+        :records="records"
+        :pagination="pagination"
+        :loading="loading"
+        @change="changePage"
+        @edit="openEditor"
+        @delete="confirmRemoveConfig"
+      />
       <ConfigForm
         v-model:open="editorOpen"
         :record="editingRecord"
-        :configured-products="configuredProducts"
-        @refresh="refreshConfigs"
+        @refresh="refreshConfigs()"
       />
     </div>
   </div>
@@ -21,52 +29,32 @@ import HeaderCard from './HeaderCard.vue'
 import ConfigForm from './product.vue'
 import Mytable from './Mytable.vue'
 import { getConnectedNum } from '@/api/connectedNum'
-import { getProductRouterSet, deleteProductRouterSet } from '@/api/productRouterSet'
+import ProductFilter from '@/components/ProductFilter.vue'
+import { getProductRouterSetPage, deleteProductRouterSet } from '@/api/productRouterSet'
+import { useProductTablePage } from '@/hooks/useProductTablePage'
+import { confirmDeletion } from '@/utils/confirmDeletion'
 import { message } from 'ant-design-vue'
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { onMounted, onUnmounted, reactive, ref } from 'vue'
 
 const homeData = reactive({ num: 0, connected: 0, disconnected: 0 })
-const records = ref([])
-const configuredProducts = computed(() => records.value.map((record) => record.productId))
+const { records, pagination, loading, loadError, changePage, filterByProduct, refresh: refreshConfigs } =
+  useProductTablePage(getProductRouterSetPage, 5)
 const editorOpen = ref(false)
 const editingRecord = ref(null)
 
-let configPoll
 let statsPoll
-let configRequest = 0
-let loadingConfigs = false
 
 onMounted(() => {
-  refreshConfigs()
   refreshStats()
-  configPoll = setInterval(() => {
-    if (!loadingConfigs) refreshConfigs()
-  }, 1000)
   statsPoll = setInterval(refreshStats, 5000)
 })
 onUnmounted(() => {
-  clearInterval(configPoll)
   clearInterval(statsPoll)
 })
 
 function openEditor(record = null) {
   editingRecord.value = record
   editorOpen.value = true
-}
-
-async function refreshConfigs() {
-  const request = ++configRequest
-  loadingConfigs = true
-  try {
-    const { data } = await getProductRouterSet()
-    if (request === configRequest) {
-      records.value = data.errorCode === 200 && Array.isArray(data.data) ? data.data : []
-    }
-  } catch (error) {
-    console.error(error)
-  } finally {
-    if (request === configRequest) loadingConfigs = false
-  }
 }
 
 async function refreshStats() {
@@ -81,6 +69,11 @@ async function refreshStats() {
   }
 }
 
+function confirmRemoveConfig({ id, productId, productName }) {
+  const product = productName ? `「${productName}」` : ` ID 为 ${productId} 的产品`
+  confirmDeletion(`${product}的语义路由配置`, () => removeConfig(id))
+}
+
 async function removeConfig(id) {
   try {
     const { data } = await deleteProductRouterSet({ id })
@@ -88,7 +81,7 @@ async function removeConfig(id) {
       message.success('删除成功')
       refreshConfigs()
     } else {
-      message.error('删除失败')
+      message.error(data.errorMsg || '删除失败')
     }
   } catch {
     message.error('删除失败，请重试')
@@ -109,6 +102,9 @@ async function removeConfig(id) {
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
 
     .action-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
       margin-bottom: 24px;
       padding-bottom: 24px;
       border-bottom: 1px solid #f0f0f0;
