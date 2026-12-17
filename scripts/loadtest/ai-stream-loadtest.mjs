@@ -37,7 +37,7 @@ function parseArgs(argv) {
     stopOnBottleneck: true,
     output: '',
     content: '你好，请简单介绍一下当前系统状态。',
-    uniqueChatPerRequest: true,
+    chatMode: 'request', // request | vu | shared
   };
 
   for (let i = 2; i < argv.length; i++) {
@@ -64,7 +64,8 @@ function parseArgs(argv) {
     else if (k === '--no-stop-on-bottleneck') { args.stopOnBottleneck = false; }
     else if (k === '--output' && v) { args.output = v; i++; }
     else if (k === '--content' && v) { args.content = v; i++; }
-    else if (k === '--shared-chat') { args.uniqueChatPerRequest = false; }
+    else if (k === '--chat-mode' && v) { args.chatMode = v; i++; }
+    else if (k === '--shared-chat') { args.chatMode = 'shared'; }
   }
   return args;
 }
@@ -237,13 +238,15 @@ function buildMultipartForm(fields) {
   };
 }
 
-function executeStreamRequest(token, productId, workerId, seq) {
+function executeStreamRequest(token, productId, workerId, seq, workerChatId) {
   return new Promise((resolve) => {
     const start = performance.now();
     const streamId = `lt-${workerId}-${seq}-${crypto.randomBytes(3).toString('hex')}`;
-    const chatId = config.uniqueChatPerRequest
-      ? `chatProduct${productId}debug${crypto.randomUUID()}`
-      : `chatProduct${productId}`;
+    const chatId = config.chatMode === 'shared'
+      ? `chatProduct${productId}`
+      : config.chatMode === 'vu'
+        ? workerChatId
+        : `chatProduct${productId}debug${crypto.randomUUID()}`;
 
     const { contentType, body } = buildMultipartForm({
       productId,
@@ -379,10 +382,11 @@ async function runStage(concurrency, token, productId) {
   const errorBreakdown = {};
 
   async function worker(workerId) {
+    const workerChatId = `chatProduct${productId}debug${crypto.randomUUID()}`;
     let seq = 0;
     while (performance.now() < deadline) {
       seq++;
-      const res = await executeStreamRequest(token, productId, workerId, seq);
+      const res = await executeStreamRequest(token, productId, workerId, seq, workerChatId);
       results.push(res);
       if (!res.ok) {
         const key = res.errorType || 'UNKNOWN';
@@ -509,6 +513,7 @@ async function main() {
       maxErrorRate: config.maxErrorRate,
       maxP95E2eMs: config.maxP95E2eMs,
       maxP95TtftMs: config.maxP95TtftMs,
+      chatMode: config.chatMode,
     },
     stages: [],
     stoppedEarly: false,

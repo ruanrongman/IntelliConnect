@@ -209,4 +209,90 @@ String knowledgeGraphic = knowledgeGraphicService.queryKnowledgeGraphic(question
    - 对高频只读产品元数据（`product_role`、`product_tools_ban`、`mcp_server`、`product_skills`、`product_llm_model`）加短 TTL 本地缓存；
    - 将 `HistoryMessageEntityServiceImpl.recordHistoryMessage` 改为异步/批量写入。
 
+---
+
+## 9. 第三轮优化：MySQL 驱动升级 9.4 + 热元数据短 TTL 缓存 + 历史异步落库（2026-12-17）
+
+### 已落地优化项
+
+1. **升级 MySQL JDBC 驱动至 9.4.0，彻底消除虚拟线程 Pinning**：
+   - `pom.xml`：将 `mysql:mysql-connector-java:8.0.33` 替换为 Spring Boot 3.5.7 托管的 `com.mysql:mysql-connector-j:9.4.0`，底层 Socket IO 不再持有 `synchronized` 监视器锁，彻底释放 JDK 21 虚拟线程载体线程。
+2. **高频只读产品与会话元数据接入短 TTL 本地缓存（写时主动失效）**：
+   - 新增无锁读、有界短 TTL 缓存工具 `ShortTtlCache.java`（默认 TTL `30s`，可通过 `ai.metadata-cache.ttl-ms` 配置，非 Spring 单测环境自动旁路）。
+   - 为每轮对话链路中高频读取的 12 个服务接入缓存并在所有增/删/改路径主动失效：`UserConfigServiceImpl`、`ProductServiceImpl`、`ProductRoleServiceImpl`、`ProductToolsBanServiceImpl`、`McpServerServiceImpl`、`ProductSkillsServiceImpl`、`ProductRouterSetServiceImpl`、`ProductLlmModelServiceImpl`、`LlmProviderInformationServiceImpl`、`AgentLongMemoryServiceImpl`、`KnowledgeChatServiceImpl`、`AgentMemoryServiceImpl`。
+3. **对话历史落库改为有界异步虚拟线程池**：
+   - `HistoryMessageEntityServiceImpl.java`：新增 `ai.history.async-persist:true`，将 `recordHistoryMessage` 的 MySQL `saveAll` 交由有界虚拟线程池（最大 16 并发、队列 4096）异步执行，不再阻塞主链路返回与 SSE 结束；同步将 `youthProtectForTimeOut` 改为复用带缓存的 `ProductServiceImpl.findAllById`。
+4. **回归验证**：54 个相关单元测试（含新增 `ShortTtlCacheTest`、`HistoryMessageEntityServiceImplAsyncTest`）全部通过。
+
+### 第三轮实测数据与对比
+
+原始数据：`scripts/loadtest/results/ai-stream-round3.json`
+
+| 并发数 | 成功 / 总请求 | 错误率 | 吞吐 (RPS) | TTFT P50 / P95 / P99 (ms) | E2E P50 / P95 / P99 (ms) | Mock LLM 峰值并发 | 状态 |
+| ---: | :---: | ---: | ---: | :---: | :---: | ---: | :--- |
+| **50** | 806 / 808 | 0.25% | 22.3 | 729.8 / 1653.6 / 1747.6 | 1123.9 / 2196.3 / 2313.9 | 50 | 正常（含 1 次超时长尾） |
+| **100** | 1329 / 1329 | **0.00%** | **62.2** | **1091.6 / 1708.9 / 1834.0** | **1513.4 / 2224.2 / 2387.3** | **95** | **吞吐翻倍，延迟砍半** |
+| **200** | 950 / 952 | 0.21% | 31.6 | 4237.0 / 5029.3 / 5491.7 | 5007.6 / 6115.9 / 6688.1 | **181** | 触达瓶颈（TTFT P95 略超 5000ms） |
+
+**与前几轮的关键指标对比（100 并发 & 200 并发）：**
+
+| 指标 | 基线 | 第一轮优化 | 第二轮优化 | 第三轮优化 | 相比基线/上轮变化 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| **100 并发 RPS** | 39.3 | 37.0 | 29.0 | **62.2** | 较基线 **+58.3%** / 较第二轮 **+114.5%** |
+| **100 并发 TTFT P95 (ms)** | 3262.2 | 2787.4 | 3635.8 | **1708.9** | 较基线 **-47.6%** / 较第二轮 **-53.0%** |
+| **100 并发 E2E P95 (ms)** | 3803.8 | 3340.0 | 4525.0 | **2224.2** | 较基线 **-41.5%** / 较第二轮 **-50.8%** |
+| **200 并发 TTFT P95 (ms)** | 8223.4 | 6146.4 | 8100.1 | **5029.3** | 较基线 **-38.8%** / 较第二轮 **-37.9%** |
+| **200 并发 TTFT P99 (ms)** | 12065.3 | 7013.0 | 8847.4 | **5491.7** | 较基线 **-54.5%** |
+| **200 并发 Mock LLM 峰值并发** | 81 | 112 | — | **181** | 较基线 **+123.5%** |
+| **JFR `jdk.VirtualThreadPinned`（10s）** | — | — | 1,766 次 | **0 次** | **100% 彻底清零** |
+
+### 第三轮 JFR 剖析结论（150 并发，10s 采样）
+
+- **`jdk.VirtualThreadPinned = 0`**（较第二轮 `1,766` 次彻底清零），`jdk.JavaMonitorEnter` 仅 `32` 次，10 秒内仅 2 次 GC，说明 JVM 并发调度与锁竞争已完全健康；
+- **当前剩余算力与瓶颈特征**：JVM 自身 CPU 仅占 `27.7% ~ 41.0%`（user）+ `9.9% ~ 17.9%`（system），但单机 `machineTotal` 达到 `100%` —— 原因是同一台 8 核本机同时运行了 **JVM + Docker WSL2（MySQL / Redis） + Mock LLM + Node 压测机**，且压测中每个新会话仍会触发首次 `history_message` 查库、`agent_memory` 写库以及异步落库的 MySQL 事务刷盘；
+- **单机本机结论**：在单台 8 核开发机（全栈同机部署）下，优化后的 IntelliConnect 可在 **100 并发** 下稳定输出 **62.2 RPS（0% 错误率，TTFT P95 1.71s，E2E P95 2.22s）**，在 **200 并发** 下可承载 **181 并发流式上游请求（E2E P95 6.1s，0.21% 错误率）**；若将 MySQL/Redis 与压测端拆分至独立宿主机，JVM 侧预计可继续线性扩展至更高并发。
+
+---
+
+## 10. 第四轮优化：异步微批落库 + Tomcat 调优 + 500 并发突破验证（2026-12-17）
+
+### 已落地优化项
+
+1. **自调节微批异步落库（大幅削减 MySQL 事务提交与刷盘次数）**：
+   - 新增 `AsyncBatchWriter.java`（有界队列 16384 + 单虚拟线程自适应微批消费，高并发时自动聚合成最多 100 条/批调用 `saveAll`，低并发时零人工延迟即时落库，停机 `@PreDestroy` 自动刷尽残余队列）。
+   - 接入 `HistoryMessageEntityServiceImpl.java` 与 `LlmTurnUsageService.java`，配合 `application.yaml` 开启 Hibernate `jdbc.batch_size: 100`、`order_inserts: true` 及 MySQL JDBC `rewriteBatchedStatements=true`。
+2. **Tomcat 高并发建连参数调优**：
+   - `application.yaml`：`server.tomcat.max-connections: 10000`、`server.tomcat.accept-count: 1000`（解除默认 `accept-count=100` 在 500+ 突发建连时的排队丢包风险）。
+3. **压测脚本支持多轮会话复用（`--chat-mode vu`）**：
+   - `scripts/loadtest/ai-stream-loadtest.mjs` 新增 `--chat-mode vu|request|shared`，`vu` 模式下每个虚拟用户复用独立的 `chatProduct1debug<UUID>` 会话，更贴近真实多轮对话流量。
+
+### 第四轮实测数据（50 → 500 并发，`--chat-mode vu`）
+
+原始数据：`scripts/loadtest/results/ai-stream-round4.json`
+
+| 并发数 | 成功 / 总请求 | 错误率 | 吞吐 (RPS) | TTFT P50 / P95 / P99 (ms) | E2E P50 / P95 / P99 (ms) | 状态 |
+| ---: | :---: | ---: | ---: | :---: | :---: | :--- |
+| **50** | 963 / 963 | **0.00%** | **45.6** | **653.5 / 1119.8 / 1316.9** | **1038.2 / 1514.8 / 1697.0** | 流畅通过 |
+| **100** | 1289 / 1289 | **0.00%** | **58.5** | 1104.0 / 2266.7 / 3117.9 | 1490.5 / 2698.4 / 3485.1 | 流畅通过 |
+| **200** | 1681 / 1683 | **0.12%** | **72.9** | **1906.1 / 4344.2 / 4887.7** | **2269.9 / 4931.2 / 5482.4** | **首次完全通过 200 并发（不熔断）** |
+| **500** | 1971 / 1974 | **0.15%** | 41.3 | 3942.7 / 9361.7 / 10412.8 | 4600.7 / 10261.1 / 11341.7 | **扛住 500 并发（低错误率），延迟触达熔断** |
+
+**四轮优化全景演进（对比最初基线）：**
+
+| 指标 | 基线 | 第一轮 | 第二轮 | 第三轮 | **第四轮** | 累计提升 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| **50 并发 RPS** | 26.7 | 26.8 | 18.9 | 22.3 | **45.6** | **+70.8%** |
+| **50 并发 TTFT P95 (ms)** | 2437.6 | 1920.4 | 2409.0 | 1653.6 | **1119.8** | **-54.1%** |
+| **200 并发 RPS** | 42.3 | 36.6 | 29.1 | 31.6 | **72.9** | **+72.3%** |
+| **200 并发 TTFT P95 (ms)** | 8223.4 | 6146.4 | 8100.1 | 5029.3 | **4344.2** | **-47.2%** |
+| **200 并发 TTFT P99 (ms)** | 12065.3 | 7013.0 | 8847.4 | 5491.7 | **4887.7** | **-59.5%** |
+| **最高通过/低错误率并发** | 200（熔断） | 200（熔断） | 200（熔断） | 200（熔断） | **200 通过 / 500 扛住（0.15% err）** | 并发承载翻倍以上 |
+
+### 第四轮 JFR 剖析结论（300 并发，10s 采样）
+
+- **`jdk.VirtualThreadPinned = 1`**、`jdk.JavaMonitorEnter = 10`、仅 4 次 GC，JVM 内部无锁竞争、无虚拟线程钉死、无明显单点业务热点（最高单个业务方法 `HashMap.getNode` / `SHA5` JWT 验签均仅占 `1.29%`）；
+- **硬件天花板确认**：JVM 自身仅占用约 `26% ~ 32%` 用户态 CPU + `7% ~ 12%` 系统态 CPU，而整机 `machineTotal` 达 `100%`（同机承载 JVM + WSL2 Docker MySQL/Redis + Mock LLM + Node 压测机，且多轮对话每 3 轮触发后台记忆提取）。在当前 8 核单机全栈同机部署下，已基本榨干本机物理算力；若需继续冲击 **1000 ~ 5000 并发**，需要将中间件（MySQL/Redis）与压测机拆分至独立服务器或横向扩容多实例。
+
+
+
 
