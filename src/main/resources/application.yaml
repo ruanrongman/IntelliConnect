@@ -362,6 +362,13 @@ ai:
     # 产品可用 user config 覆盖：knowledge_graph.query.min_score / max_depth / max_neighbors / max_chars
     # 显式查询（/kg/graphic/query、Agent 图谱工具）不受影响
     query:
+      # 自动召回模式：keyword（默认，空图谱短路 + 实体名/记忆关键词快筛，未命中时由 Agentic RAG 兜底）
+      # always（空图谱短路后每轮都算向量）/ off（关闭自动前置注入，纯靠 Agentic RAG 按需查询）
+      mode: keyword
+      # 产品图谱实体索引与查询限额的本地缓存 TTL（毫秒），图谱增删改会主动失效
+      index-cache-ttl-ms: 60000
+      # keyword 模式下触发前置向量召回的记忆/图谱线索词（逗号分隔，命中产品已有实体名也会触发）
+      trigger-keywords: 知识图谱,图谱,记得,还记得,之前说,上次,回忆,档案,资料,喜欢什么,忌口,过敏,关系,knowledge graph,remember
       # Chroma 分数 = (1 + 余弦) / 2；bge-small-zh 下闲聊最高约 0.77、相关问题从 0.79 起。换 embedding 模型需重新标定
       min-score: 0.78
       # 从命中节点向外扩展的跳数，0 表示只要命中节点

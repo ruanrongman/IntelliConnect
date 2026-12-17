@@ -27,6 +27,12 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import dev.langchain4j.data.embedding.Embedding;
+import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.model.embedding.EmbeddingModel;
+import dev.langchain4j.model.output.Response;
+import dev.langchain4j.store.embedding.EmbeddingSearchResult;
+import dev.langchain4j.store.embedding.EmbeddingStore;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -41,9 +47,11 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
+import org.springframework.test.util.ReflectionTestUtils;
 import top.rslly.iot.dao.KnowledgeGraphicAttributeRepository;
 import top.rslly.iot.dao.KnowledgeGraphicNodeRepository;
 import top.rslly.iot.dao.KnowledgeGraphicRelationRepository;
+import top.rslly.iot.dao.UserConfigRepository;
 import top.rslly.iot.models.KnowledgeGraphicAttributeEntity;
 import top.rslly.iot.models.KnowledgeGraphicNodeEntity;
 import top.rslly.iot.models.KnowledgeGraphicRelationEntity;
@@ -59,6 +67,12 @@ class KnowledgeGraphicServiceImplTest {
   private KnowledgeGraphicRelationRepository relationRepository;
   @Mock
   private KnowledgeGraphicAttributeRepository attributeRepository;
+  @Mock
+  private EmbeddingModel embeddingModel;
+  @Mock
+  private EmbeddingStore<TextSegment> embeddingStore;
+  @Mock
+  private UserConfigRepository userConfigRepository;
   @InjectMocks
   private KnowledgeGraphicServiceImpl service;
 
@@ -175,6 +189,61 @@ class KnowledgeGraphicServiceImplTest {
     assertEquals(ResultCode.PARAM_NOT_VALID.getCode(),
         service.getKnowledgeGraphic(null, 1).getErrorCode());
     verifyNoInteractions(nodeRepository, relationRepository, attributeRepository);
+  }
+
+  @Test
+  void shortCircuitsEmptyGraphAndCachesResultWithoutEmbedding() {
+    when(nodeRepository.findAllByProductId(12)).thenReturn(List.of());
+
+    assertNull(service.queryKnowledgeGraphic("帮我查一下张三的忌口", 12));
+    assertNull(service.queryKnowledgeGraphic("你还记得我之前说过的吗", 12));
+
+    verify(nodeRepository, times(1)).findAllByProductId(12);
+    verifyNoInteractions(embeddingModel, embeddingStore, userConfigRepository);
+  }
+
+  @Test
+  void keywordModeSkipsCasualChatAndTriggersOnEntityOrMemoryKeyword() {
+    when(nodeRepository.findAllByProductId(12)).thenReturn(List.of(node(1, "张三")));
+    when(embeddingModel.embed(anyString()))
+        .thenReturn(Response.from(Embedding.from(new float[] {0.1f})));
+    when(embeddingStore.search(any())).thenReturn(new EmbeddingSearchResult<>(List.of()));
+
+    // Casual chat: neither entity name nor memory trigger keyword matches -> skip embedding.
+    assertNull(service.queryKnowledgeGraphic("今天天气怎么样", 12));
+    verifyNoInteractions(embeddingModel, embeddingStore, userConfigRepository);
+
+    // Entity name match -> triggers embedding.
+    assertNull(service.queryKnowledgeGraphic("帮我查一下张三最近的情况", 12));
+    verify(embeddingModel, times(1)).embed("帮我查一下张三最近的情况");
+
+    // Memory trigger keyword match -> triggers embedding.
+    assertNull(service.queryKnowledgeGraphic("你还记得我上次推荐的餐厅吗", 12));
+    verify(embeddingModel, times(1)).embed("你还记得我上次推荐的餐厅吗");
+    verify(nodeRepository, times(1)).findAllByProductId(12);
+  }
+
+  @Test
+  void offModeSkipsAllRetrievalAndInvalidationRefreshesCachedIndex() {
+    ReflectionTestUtils.setField(service, "contextQueryMode", "off");
+    assertNull(service.queryKnowledgeGraphic("张三", 12));
+    verifyNoInteractions(nodeRepository, embeddingModel, embeddingStore);
+
+    ReflectionTestUtils.setField(service, "contextQueryMode", "keyword");
+    when(nodeRepository.findAllByProductId(12))
+        .thenReturn(List.of())
+        .thenReturn(List.of(node(1, "咖啡")));
+    when(embeddingModel.embed(anyString()))
+        .thenReturn(Response.from(Embedding.from(new float[] {0.1f})));
+    when(embeddingStore.search(any())).thenReturn(new EmbeddingSearchResult<>(List.of()));
+
+    assertNull(service.queryKnowledgeGraphic("我喜欢喝咖啡", 12));
+    verifyNoInteractions(embeddingModel);
+
+    service.invalidateProductGraphIndex(12);
+    assertNull(service.queryKnowledgeGraphic("我喜欢喝咖啡", 12));
+    verify(nodeRepository, times(2)).findAllByProductId(12);
+    verify(embeddingModel, times(1)).embed("我喜欢喝咖啡");
   }
 
   private KnowledgeGraphic successfulGraph(JsonResult<?> result) {
