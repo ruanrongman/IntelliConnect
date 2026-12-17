@@ -21,6 +21,7 @@ package top.rslly.iot.services.agent;
 
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import top.rslly.iot.dao.*;
@@ -35,6 +36,7 @@ import top.rslly.iot.services.rodak.RodakConversation;
 import top.rslly.iot.services.thingsModel.ProductServiceImpl;
 import top.rslly.iot.utility.JwtTokenUtil;
 import top.rslly.iot.utility.RedisUtil;
+import top.rslly.iot.utility.ShortTtlCache;
 import top.rslly.iot.utility.ai.GlobalMessageContext;
 import top.rslly.iot.utility.result.JsonResult;
 import top.rslly.iot.utility.result.ResultCode;
@@ -76,6 +78,11 @@ public class AgentMemoryServiceImpl implements AgentMemoryService {
   @Autowired
   private HistoryMessageEntityService historyMessageEntityService;
 
+  @Value("${ai.metadata-cache.ttl-ms:30000}")
+  private long metadataCacheTtlMs;
+  private final ShortTtlCache<String, List<AgentMemoryEntity>> chatMemoryCache =
+      new ShortTtlCache<>(4096);
+
   @Override
   public List<AgentMemoryEntity> findAllById(int id) {
     return agentMemoryRepository.findAllById(id);
@@ -88,7 +95,9 @@ public class AgentMemoryServiceImpl implements AgentMemoryService {
 
   @Override
   public List<AgentMemoryEntity> findAllByChatId(String chatId) {
-    return agentMemoryRepository.findAllByChatId(chatId);
+    List<AgentMemoryEntity> cached = chatMemoryCache.getOrLoad(chatId, metadataCacheTtlMs,
+        () -> List.copyOf(agentMemoryRepository.findAllByChatId(chatId)));
+    return new ArrayList<>(cached);
   }
 
   @Override
@@ -290,6 +299,7 @@ public class AgentMemoryServiceImpl implements AgentMemoryService {
     agentMemoryEntity.setChatId(agentMemory.getChatId());
     agentMemoryEntity.setContent(agentMemory.getContent());
     AgentMemoryEntity result = agentMemoryRepository.save(agentMemoryEntity);
+    chatMemoryCache.invalidate(agentMemory.getChatId());
     return ResultTool.success(result);
   }
 
@@ -307,6 +317,7 @@ public class AgentMemoryServiceImpl implements AgentMemoryService {
     redisUtil.del("memory" + chatId, GlobalMessageContext.memoryBootstrapKey(chatId));
     historyMessageEntityService.deleteAllByChatId(chatId);
     var result = agentMemoryRepository.deleteAllById(id);
+    chatMemoryCache.invalidate(chatId);
     return ResultTool.success(result);
   }
 
@@ -320,7 +331,9 @@ public class AgentMemoryServiceImpl implements AgentMemoryService {
       agentMemoryEntity = agentMemoryEntities.get(0);
     }
     BeanUtils.copyProperties(agentMemory, agentMemoryEntity);
-    return agentMemoryRepository.save(agentMemoryEntity);
+    AgentMemoryEntity saved = agentMemoryRepository.save(agentMemoryEntity);
+    chatMemoryCache.invalidate(agentMemory.getChatId());
+    return saved;
   }
 
   /**

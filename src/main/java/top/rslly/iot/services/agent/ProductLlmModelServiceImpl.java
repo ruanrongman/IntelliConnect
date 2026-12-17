@@ -19,6 +19,7 @@
  */
 package top.rslly.iot.services.agent;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -35,6 +36,7 @@ import top.rslly.iot.models.WxUserEntity;
 import top.rslly.iot.param.request.ProductLlmModel;
 import top.rslly.iot.param.response.ProductLlmModelResponse;
 import top.rslly.iot.utility.JwtTokenUtil;
+import top.rslly.iot.utility.ShortTtlCache;
 import top.rslly.iot.utility.result.JsonResult;
 import top.rslly.iot.utility.result.ResultCode;
 import top.rslly.iot.utility.result.ResultTool;
@@ -63,6 +65,13 @@ public class ProductLlmModelServiceImpl implements ProductLlmModelService {
   @Resource
   private ProductRepository productRepository;
 
+  @Value("${ai.metadata-cache.ttl-ms:30000}")
+  private long metadataCacheTtlMs;
+  private final ShortTtlCache<Integer, List<ProductLlmModelEntity>> productModelsCache =
+      new ShortTtlCache<>(1024);
+  private final ShortTtlCache<String, List<ProductLlmModelEntity>> productToolModelsCache =
+      new ShortTtlCache<>(2048);
+
   @Override
   public List<ProductLlmModelEntity> findAllById(int id) {
     return productLlmModelRepository.findAllById(id);
@@ -70,12 +79,18 @@ public class ProductLlmModelServiceImpl implements ProductLlmModelService {
 
   @Override
   public List<ProductLlmModelEntity> findAllByProductId(int productId) {
-    return productLlmModelRepository.findAllByProductId(productId);
+    List<ProductLlmModelEntity> cached = productModelsCache.getOrLoad(productId, metadataCacheTtlMs,
+        () -> List.copyOf(productLlmModelRepository.findAllByProductId(productId)));
+    return new ArrayList<>(cached);
   }
 
   @Override
   public List<ProductLlmModelEntity> findAllByProductIdAndToolsId(int productId, String toolsId) {
-    return productLlmModelRepository.findAllByProductIdAndToolsId(productId, toolsId);
+    List<ProductLlmModelEntity> cached =
+        productToolModelsCache.getOrLoad(productId + ":" + toolsId, metadataCacheTtlMs,
+            () -> List.copyOf(
+                productLlmModelRepository.findAllByProductIdAndToolsId(productId, toolsId)));
+    return new ArrayList<>(cached);
   }
 
 
@@ -260,22 +275,31 @@ public class ProductLlmModelServiceImpl implements ProductLlmModelService {
     productLlmModelEntity.setProviderId(productLlmModel.getProviderId());
     productLlmModelEntity.setToolsId(productLlmModel.getToolsId());
     var result = productLlmModelRepository.save(productLlmModelEntity);
+    invalidateProductCache(productLlmModel.getProductId());
     return ResultTool.success(result);
   }
 
   @Override
   @Transactional(rollbackFor = Exception.class)
   public JsonResult<?> deleteProductLlmModel(int id) {
-    if (productLlmModelRepository.findAllById(id).isEmpty()) {
+    var existing = productLlmModelRepository.findAllById(id);
+    if (existing.isEmpty()) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     } else {
       var productLlmModelEntityList = productLlmModelRepository.deleteAllById(id);
       if (productLlmModelEntityList.isEmpty()) {
         return ResultTool.fail(ResultCode.COMMON_FAIL);
       } else {
+        invalidateProductCache(existing.get(0).getProductId());
         return ResultTool.success(productLlmModelEntityList);
       }
     }
+  }
+
+  private void invalidateProductCache(int productId) {
+    productModelsCache.invalidate(productId);
+    String prefix = productId + ":";
+    productToolModelsCache.invalidateIf(key -> key.startsWith(prefix));
   }
 
   private Page<ProductLlmModelResponse> emptyProductLlmModelPage(Pageable pageable) {

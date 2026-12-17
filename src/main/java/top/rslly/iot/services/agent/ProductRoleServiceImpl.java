@@ -36,6 +36,7 @@ import top.rslly.iot.services.agent.ProductRoleService;
 import top.rslly.iot.services.UserConfigServiceImpl;
 import top.rslly.iot.services.AdminConfigServiceImpl;
 import top.rslly.iot.utility.JwtTokenUtil;
+import top.rslly.iot.utility.ShortTtlCache;
 import top.rslly.iot.utility.ai.tools.YouthProtectionTool;
 import top.rslly.iot.utility.ai.tools.GlobalRoleReviewTool;
 import top.rslly.iot.utility.ai.voice.VoiceTimbre;
@@ -57,6 +58,10 @@ public class ProductRoleServiceImpl implements ProductRoleService {
 
   @Value("${ai.minimax.tts.enabled:false}")
   private boolean minimaxTtsEnabled;
+  @Value("${ai.metadata-cache.ttl-ms:30000}")
+  private long metadataCacheTtlMs;
+  private final ShortTtlCache<Integer, List<ProductRoleEntity>> productRoleCache =
+      new ShortTtlCache<>(1024);
 
   @Resource
   private ProductRepository productRepository;
@@ -86,17 +91,21 @@ public class ProductRoleServiceImpl implements ProductRoleService {
 
   @Override
   public List<ProductRoleEntity> findAllByProductId(int productId) {
-    return productRoleRepository.findAllByProductId(productId);
+    List<ProductRoleEntity> cached = productRoleCache.getOrLoad(productId, metadataCacheTtlMs,
+        () -> List.copyOf(productRoleRepository.findAllByProductId(productId)));
+    return new ArrayList<>(cached);
   }
 
   @Override
   public List<ProductRoleEntity> deleteAllByProductId(int productId) {
-    return productRoleRepository.deleteAllByProductId(productId);
+    List<ProductRoleEntity> deleted = productRoleRepository.deleteAllByProductId(productId);
+    productRoleCache.invalidate(productId);
+    return deleted;
   }
 
   @Override
   public List<ProductRoleDescription> getDescription(int productId) {
-    var result = productRoleRepository.findAllByProductId(productId);
+    var result = findAllByProductId(productId);
     List<ProductRoleDescription> productRoleDescriptionList = new LinkedList<>();
     if (!result.isEmpty()) {
       for (var s : result) {
@@ -191,6 +200,7 @@ public class ProductRoleServiceImpl implements ProductRoleService {
       return ResultTool.fail(ResultCode.YOUTH_HARMFUL);
     }
     ProductRoleEntity productRoleEntity1 = productRoleRepository.save(productRoleEntity);
+    productRoleCache.invalidate(productRole.getProductId());
     return ResultTool.success(productRoleEntity1);
   }
 
@@ -222,6 +232,7 @@ public class ProductRoleServiceImpl implements ProductRoleService {
     BeanUtils.copyProperties(productRole, productRoleEntity);
     productRoleEntity.setId(productRoleEntityList.get(0).getId());
     ProductRoleEntity result = productRoleRepository.save(productRoleEntity);
+    productRoleCache.invalidate(productRole.getProductId());
     return ResultTool.success(result);
   }
 
@@ -233,6 +244,7 @@ public class ProductRoleServiceImpl implements ProductRoleService {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     else {
       List<ProductRoleEntity> result = productRoleRepository.deleteById(id);
+      productRoleCache.invalidate(productRoleEntityList.get(0).getProductId());
       return ResultTool.success(result);
     }
   }

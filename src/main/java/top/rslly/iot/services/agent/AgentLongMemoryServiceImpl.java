@@ -19,6 +19,7 @@
  */
 package top.rslly.iot.services.agent;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import top.rslly.iot.dao.*;
@@ -29,6 +30,7 @@ import top.rslly.iot.param.request.AgentLongMemory;
 import top.rslly.iot.param.request.AgentLongMemoryFastInitParam;
 import top.rslly.iot.param.request.AgentLongMemoryToolParam;
 import top.rslly.iot.utility.JwtTokenUtil;
+import top.rslly.iot.utility.ShortTtlCache;
 import top.rslly.iot.utility.result.JsonResult;
 import top.rslly.iot.utility.result.ResultCode;
 import top.rslly.iot.utility.result.ResultTool;
@@ -53,6 +55,11 @@ public class AgentLongMemoryServiceImpl implements AgentLongMemoryService {
   @Resource
   private UserRepository userRepository;
 
+  @Value("${ai.metadata-cache.ttl-ms:30000}")
+  private long metadataCacheTtlMs;
+  private final ShortTtlCache<Integer, List<AgentLongMemoryEntity>> longMemoryCache =
+      new ShortTtlCache<>(1024);
+
   @Override
   public List<AgentLongMemoryEntity> findAllById(int id) {
     return agentLongMemoryRepository.findAllById(id);
@@ -60,7 +67,9 @@ public class AgentLongMemoryServiceImpl implements AgentLongMemoryService {
 
   @Override
   public List<AgentLongMemoryEntity> findAllByProductId(int productId) {
-    return agentLongMemoryRepository.findAllByProductId(productId);
+    List<AgentLongMemoryEntity> cached = longMemoryCache.getOrLoad(productId, metadataCacheTtlMs,
+        () -> List.copyOf(agentLongMemoryRepository.findAllByProductId(productId)));
+    return new ArrayList<>(cached);
   }
 
   @Override
@@ -122,7 +131,7 @@ public class AgentLongMemoryServiceImpl implements AgentLongMemoryService {
 
   @Override
   public List<AgentLongMemoryDescription> getDescription(int productId) {
-    var result = agentLongMemoryRepository.findAllByProductId(productId);
+    var result = findAllByProductId(productId);
     List<AgentLongMemoryDescription> agentLongMemoryDescriptionList = new LinkedList<>();
     if (!result.isEmpty()) {
       for (var s : result) {
@@ -154,6 +163,7 @@ public class AgentLongMemoryServiceImpl implements AgentLongMemoryService {
     agentLongMemoryEntity.setDescription(agentLongMemory.getDescription());
     agentLongMemoryEntity.setMemoryValue(agentLongMemory.getMemoryValue());
     var result = agentLongMemoryRepository.save(agentLongMemoryEntity);
+    longMemoryCache.invalidate(agentLongMemory.getProductId());
     return ResultTool.success(result);
   }
 
@@ -181,6 +191,7 @@ public class AgentLongMemoryServiceImpl implements AgentLongMemoryService {
     agentLongMemoryEntity1.setDescription("用户画像和偏好");
     agentLongMemoryEntity1.setMemoryValue("暂无");
     agentLongMemoryRepository.save(agentLongMemoryEntity1);
+    longMemoryCache.invalidate(agentLongMemoryFastInitParam.getProductId());
     return ResultTool.success();
   }
 
@@ -202,16 +213,19 @@ public class AgentLongMemoryServiceImpl implements AgentLongMemoryService {
     agentLongMemoryEntity.setDescription(agentLongMemoryEntities.get(0).getDescription());
     agentLongMemoryEntity.setMemoryValue(agentLongMemoryToolParam.getMemoryValue());
     agentLongMemoryRepository.save(agentLongMemoryEntity);
+    longMemoryCache.invalidate(agentLongMemoryToolParam.getProductId());
     return true;
   }
 
   @Override
   @Transactional(rollbackFor = Exception.class)
   public JsonResult<?> deleteLongMemory(int id) {
-    if (agentLongMemoryRepository.findAllById(id).isEmpty()) {
+    var existing = agentLongMemoryRepository.findAllById(id);
+    if (existing.isEmpty()) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     } else {
       var result = agentLongMemoryRepository.deleteAllById(id);
+      longMemoryCache.invalidate(existing.get(0).getProductId());
       return ResultTool.success(result);
     }
   }

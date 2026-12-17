@@ -37,6 +37,7 @@ import top.rslly.iot.services.agent.LlmTurnUsageService;
 import top.rslly.iot.services.rodak.RodakInboxService;
 import top.rslly.iot.utility.JwtTokenUtil;
 import top.rslly.iot.utility.QuartzManager;
+import top.rslly.iot.utility.ShortTtlCache;
 import top.rslly.iot.utility.ai.voice.VoiceTimbre;
 import top.rslly.iot.utility.result.JsonResult;
 import top.rslly.iot.utility.result.ResultCode;
@@ -49,6 +50,11 @@ import java.util.UUID;
 
 @Service
 public class ProductServiceImpl implements ProductService {
+  @Value("${ai.metadata-cache.ttl-ms:30000}")
+  private long metadataCacheTtlMs;
+  private final ShortTtlCache<Integer, List<ProductEntity>> productByIdCache =
+      new ShortTtlCache<>(1024);
+
   @Resource
   private ProductRepository productRepository;
   @Resource
@@ -224,6 +230,7 @@ public class ProductServiceImpl implements ProductService {
       return ResultTool.fail(ResultCode.PRODUCT_NAME_EXIST);
     else {
       ProductEntity productEntity1 = productRepository.save(productEntity);
+      productByIdCache.invalidate(productEntity1.getId());
       if (role.equals("ROLE_" + "wx_user")) {
         WxProductBindEntity wxProductBindEntity = new WxProductBindEntity();
         var userList = wxUserRepository.findAllByName(username);
@@ -272,6 +279,7 @@ public class ProductServiceImpl implements ProductService {
       return ResultTool.fail(ResultCode.COMMON_FAIL);
     else {
       ProductEntity productEntity1 = productRepository.save(productEntity);
+      productByIdCache.invalidate(productEntity1.getId());
       if (role.equals("ROLE_" + "wx_user")) {
         WxProductBindEntity wxProductBindEntity = new WxProductBindEntity();
         var userList = wxUserRepository.findAllByName(username);
@@ -406,6 +414,7 @@ public class ProductServiceImpl implements ProductService {
     condition &= codingAgentSessionList.isEmpty();
     if (condition) {
       List<ProductEntity> result = productRepository.deleteById(id);
+      productByIdCache.invalidate(id);
       if (result.isEmpty())
         return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
       else {
@@ -491,7 +500,9 @@ public class ProductServiceImpl implements ProductService {
 
   @Override
   public List<ProductEntity> findAllById(int productId) {
-    return productRepository.findAllById(productId);
+    List<ProductEntity> cached = productByIdCache.getOrLoad(productId, metadataCacheTtlMs,
+        () -> List.copyOf(productRepository.findAllById(productId)));
+    return new ArrayList<>(cached);
   }
 
   private Page<ProductEntity> emptyProductPage(Pageable pageable) {

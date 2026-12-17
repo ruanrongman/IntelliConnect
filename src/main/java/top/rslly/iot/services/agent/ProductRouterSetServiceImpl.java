@@ -20,6 +20,7 @@
 package top.rslly.iot.services.agent;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -35,11 +36,13 @@ import top.rslly.iot.param.response.ProductRouterSetResponse;
 import top.rslly.iot.param.request.ProductRouterSet;
 import top.rslly.iot.utility.JwtTokenUtil;
 import top.rslly.iot.utility.RedisUtil;
+import top.rslly.iot.utility.ShortTtlCache;
 import top.rslly.iot.utility.result.JsonResult;
 import top.rslly.iot.utility.result.ResultCode;
 import top.rslly.iot.utility.result.ResultTool;
 
 import jakarta.annotation.Resource;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -64,6 +67,10 @@ public class ProductRouterSetServiceImpl implements ProductRouterSetService {
   private OtaXiaozhiRepository otaXiaozhiRepository;
   @Autowired
   private RedisUtil redisUtil;
+  @Value("${ai.metadata-cache.ttl-ms:30000}")
+  private long metadataCacheTtlMs;
+  private final ShortTtlCache<Integer, List<ProductRouterSetEntity>> routerSetCache =
+      new ShortTtlCache<>(1024);
 
   @Override
   public List<ProductRouterSetEntity> findAllById(int id) {
@@ -72,7 +79,9 @@ public class ProductRouterSetServiceImpl implements ProductRouterSetService {
 
   @Override
   public List<ProductRouterSetEntity> findAllByProductId(int productId) {
-    return productRouterSetRepository.findAllByProductId(productId);
+    List<ProductRouterSetEntity> cached = routerSetCache.getOrLoad(productId, metadataCacheTtlMs,
+        () -> List.copyOf(productRouterSetRepository.findAllByProductId(productId)));
+    return new ArrayList<>(cached);
   }
 
   @Override
@@ -189,6 +198,7 @@ public class ProductRouterSetServiceImpl implements ProductRouterSetService {
       }
     }
     var result = productRouterSetRepository.save(entity);
+    routerSetCache.invalidate(productId);
     return ResultTool.success(result);
   }
 
@@ -200,6 +210,7 @@ public class ProductRouterSetServiceImpl implements ProductRouterSetService {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     } else {
       List<ProductRouterSetEntity> result = productRouterSetRepository.deleteAllById(id);
+      routerSetCache.invalidate(productRouterSetEntityList.get(0).getProductId());
       return ResultTool.success(result);
     }
   }
