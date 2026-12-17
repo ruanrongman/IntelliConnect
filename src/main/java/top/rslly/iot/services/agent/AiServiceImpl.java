@@ -58,9 +58,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.*;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -100,8 +103,12 @@ public class AiServiceImpl implements AiService {
   private static final String prefix_url = "/api/v2/ai/tmp_voice";
   private static final String SSE_DONE_SIGNAL = "[DONE]";
   private static final long STREAM_POLL_INTERVAL_MS = 10L;
+  private static final long STREAM_BLOCKING_POLL_MS = 100L;
   private static final long STREAM_HEARTBEAT_INTERVAL_MS = 10_000L;
   private static final int MEMORY_CONTENT_MAX_LENGTH = 1000;
+  private static final ExecutorService STREAM_ROUTER_EXECUTOR =
+      Executors.newThreadPerTaskExecutor(
+          Thread.ofVirtual().name("ai-stream-router-", 0).factory());
   private final Set<String> stoppedStreamChatIds = ConcurrentHashMap.newKeySet();
   private final Map<String, Queue<String>> reasoningQueueMap = new ConcurrentHashMap<>();
 
@@ -180,7 +187,7 @@ public class AiServiceImpl implements AiService {
       // Flush headers immediately and keep the connection alive even during file parsing,
       // tool execution, or the final history/database write after the queue's DONE signal.
       emitter.send(SseEmitter.event().comment("connected"));
-      heartbeat = startStreamHeartbeat(emitter, connectionClosed, STREAM_HEARTBEAT_INTERVAL_MS);
+      long lastHeartbeatNanos = System.nanoTime();
       DocumentPrompt documentPrompt = buildDocumentPrompt(aiControl.getContent(), multipartFiles);
       if (isStreamInputTooLong(documentPrompt.modelContent())) {
         sendSseEvent(emitter, "error",
@@ -201,8 +208,9 @@ public class AiServiceImpl implements AiService {
               savedDocumentPrompt.historyContent(), streamChatId, conversationChatId,
               aiControl.getProductId(), reasoningQueue);
         }
-      });
+      }, STREAM_ROUTER_EXECUTOR);
       // Router persists the turn for every channel, even if the SSE client disconnects.
+      long heartbeatIntervalNanos = TimeUnit.MILLISECONDS.toNanos(STREAM_HEARTBEAT_INTERVAL_MS);
       while (!responseFuture.isDone() || hasPendingQueueData(streamChatId)
           || !reasoningQueue.isEmpty()) {
         if (connectionClosed.get() || stoppedStreamChatIds.contains(streamChatId)) {
@@ -211,26 +219,32 @@ public class AiServiceImpl implements AiService {
         String reasoning = reasoningQueue.poll();
         if (reasoning != null) {
           sendSseEvent(emitter, "reasoning", reasoning);
+          lastHeartbeatNanos = System.nanoTime();
           continue;
         }
         Queue<String> queue = Router.queueMap.get(streamChatId);
-        if (queue == null) {
+        String message;
+        if (queue instanceof BlockingQueue<String> blockingQueue) {
+          message = blockingQueue.poll(STREAM_BLOCKING_POLL_MS, TimeUnit.MILLISECONDS);
+        } else if (queue == null || queue.isEmpty()) {
           TimeUnit.MILLISECONDS.sleep(STREAM_POLL_INTERVAL_MS);
-          continue;
+          message = null;
+        } else {
+          message = queue.poll();
         }
-        if (queue.isEmpty()) {
-          TimeUnit.MILLISECONDS.sleep(STREAM_POLL_INTERVAL_MS);
-          continue;
-        }
-        String message = queue.poll();
         if (message == null) {
-          TimeUnit.MILLISECONDS.sleep(STREAM_POLL_INTERVAL_MS);
+          long now = System.nanoTime();
+          if (now - lastHeartbeatNanos >= heartbeatIntervalNanos && !connectionClosed.get()) {
+            emitter.send(SseEmitter.event().comment("heartbeat"));
+            lastHeartbeatNanos = now;
+          }
           continue;
         }
         if (SSE_DONE_SIGNAL.equals(message)) {
           break;
         }
         sendSseEvent(emitter, "message", message);
+        lastHeartbeatNanos = System.nanoTime();
         sentFromQueue = true;
       }
 

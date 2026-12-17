@@ -31,6 +31,8 @@ import top.rslly.iot.utility.ai.llm.usage.LlmUsageSummary;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Stores one usage summary per chat turn across text, voice and WeChat, and adds them up into a
@@ -39,12 +41,18 @@ import java.util.List;
 @Service
 @Slf4j
 public class LlmTurnUsageService {
+  private static final ExecutorService USAGE_PERSIST_EXECUTOR =
+      Executors.newThreadPerTaskExecutor(
+          Thread.ofVirtual().name("llm-usage-persist-", 0).factory());
+
   private final LlmTurnUsageRepository repository;
 
   @Value("${ai.usage.enabled:true}")
   private boolean enabled;
   @Value("${ai.usage.persist:true}")
   private boolean persist;
+  @Value("${ai.usage.async-persist:true}")
+  private boolean asyncPersist;
 
   public LlmTurnUsageService(LlmTurnUsageRepository repository) {
     this.repository = repository;
@@ -55,13 +63,21 @@ public class LlmTurnUsageService {
     if (!enabled || !persist || summary == null || isBlank(chatId) || isBlank(requestId)) {
       return;
     }
+    LlmTurnUsageEntity entity = new LlmTurnUsageEntity();
+    entity.setRequestId(requestId);
+    entity.setChatId(chatId);
+    entity.setProductId(productId);
+    entity.setTime(System.currentTimeMillis());
+    entity.setUsageJson(JSON.toJSONString(summary));
+    if (asyncPersist) {
+      USAGE_PERSIST_EXECUTOR.execute(() -> persistEntity(entity, chatId, requestId));
+    } else {
+      persistEntity(entity, chatId, requestId);
+    }
+  }
+
+  private void persistEntity(LlmTurnUsageEntity entity, String chatId, String requestId) {
     try {
-      LlmTurnUsageEntity entity = new LlmTurnUsageEntity();
-      entity.setRequestId(requestId);
-      entity.setChatId(chatId);
-      entity.setProductId(productId);
-      entity.setTime(System.currentTimeMillis());
-      entity.setUsageJson(JSON.toJSONString(summary));
       repository.save(entity);
     } catch (RuntimeException e) {
       log.warn("record turn usage failed, chatId={}, requestId={}", chatId, requestId, e);
