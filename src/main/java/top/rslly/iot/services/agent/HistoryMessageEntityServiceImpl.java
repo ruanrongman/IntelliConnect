@@ -19,10 +19,12 @@
  */
 package top.rslly.iot.services.agent;
 
+import jakarta.annotation.PreDestroy;
 import jakarta.annotation.Resource;
 import jakarta.persistence.criteria.Predicate;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -37,6 +39,7 @@ import top.rslly.iot.models.WxUserEntity;
 import top.rslly.iot.services.UserConfigServiceImpl;
 import top.rslly.iot.services.rodak.RodakConversation;
 import top.rslly.iot.services.thingsModel.ProductServiceImpl;
+import top.rslly.iot.utility.AsyncBatchWriter;
 import top.rslly.iot.utility.JwtTokenUtil;
 import top.rslly.iot.utility.result.JsonResult;
 import top.rslly.iot.utility.result.ResultCode;
@@ -74,6 +77,18 @@ public class HistoryMessageEntityServiceImpl implements HistoryMessageEntityServ
   @Autowired
   private ProductRepository productRepository;
 
+  @Value("${ai.history.async-persist:true}")
+  private boolean asyncPersist;
+
+  private final AsyncBatchWriter<HistoryMessageEntity> historyBatchWriter =
+      new AsyncBatchWriter<>("history-message", 100, 100L, 16384,
+          batch -> historyMessageRepository.saveAll(batch));
+
+  @PreDestroy
+  void shutdownHistoryBatchWriter() {
+    historyBatchWriter.shutdown();
+  }
+
   @Override
   public List<HistoryMessageEntity> findAllById(int id) {
     return historyMessageRepository.findAllById(id);
@@ -96,7 +111,10 @@ public class HistoryMessageEntityServiceImpl implements HistoryMessageEntityServ
 
   @Override
   public boolean youthProtectForTimeOut(int productId, String chatId) {
-    if (productRepository.findAllById(productId).isEmpty()) {
+    boolean productMissing = productServiceImpl != null
+        ? productServiceImpl.findAllById(productId).isEmpty()
+        : productRepository.findAllById(productId).isEmpty();
+    if (productMissing) {
       return false;
     }
     if (!isYouthProtectionEnabled(productId)) {
@@ -110,14 +128,17 @@ public class HistoryMessageEntityServiceImpl implements HistoryMessageEntityServ
   }
 
   @Override
-  @Transactional(rollbackFor = Exception.class)
   public void recordHistoryMessage(String chatId, String requestId, String userContent,
       String assistantContent) {
     long now = System.currentTimeMillis();
-    List<HistoryMessageEntity> historyMessageEntities = new ArrayList<>();
+    List<HistoryMessageEntity> historyMessageEntities = new ArrayList<>(2);
     historyMessageEntities.add(buildHistoryMessage(chatId, requestId, 1, "user", userContent, now));
     historyMessageEntities.add(
         buildHistoryMessage(chatId, requestId, 2, "assistant", assistantContent, now + 1));
+    if (asyncPersist) {
+      historyBatchWriter.enqueueAll(historyMessageEntities);
+      return;
+    }
     historyMessageRepository.saveAll(historyMessageEntities);
   }
 

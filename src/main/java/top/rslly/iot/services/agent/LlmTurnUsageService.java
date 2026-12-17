@@ -20,6 +20,7 @@
 package top.rslly.iot.services.agent;
 
 import com.alibaba.fastjson.JSON;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -27,12 +28,11 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import top.rslly.iot.dao.LlmTurnUsageRepository;
 import top.rslly.iot.models.LlmTurnUsageEntity;
+import top.rslly.iot.utility.AsyncBatchWriter;
 import top.rslly.iot.utility.ai.llm.usage.LlmUsageSummary;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /**
  * Stores one usage summary per chat turn across text, voice and WeChat, and adds them up into a
@@ -41,11 +41,8 @@ import java.util.concurrent.Executors;
 @Service
 @Slf4j
 public class LlmTurnUsageService {
-  private static final ExecutorService USAGE_PERSIST_EXECUTOR =
-      Executors.newThreadPerTaskExecutor(
-          Thread.ofVirtual().name("llm-usage-persist-", 0).factory());
-
   private final LlmTurnUsageRepository repository;
+  private final AsyncBatchWriter<LlmTurnUsageEntity> usageBatchWriter;
 
   @Value("${ai.usage.enabled:true}")
   private boolean enabled;
@@ -56,6 +53,13 @@ public class LlmTurnUsageService {
 
   public LlmTurnUsageService(LlmTurnUsageRepository repository) {
     this.repository = repository;
+    this.usageBatchWriter = new AsyncBatchWriter<>("llm-turn-usage", 100, 100L, 16384,
+        batch -> this.repository.saveAll(batch));
+  }
+
+  @PreDestroy
+  void shutdownUsageBatchWriter() {
+    usageBatchWriter.shutdown();
   }
 
   public void record(Integer productId, String chatId, String requestId,
@@ -70,7 +74,7 @@ public class LlmTurnUsageService {
     entity.setTime(System.currentTimeMillis());
     entity.setUsageJson(JSON.toJSONString(summary));
     if (asyncPersist) {
-      USAGE_PERSIST_EXECUTOR.execute(() -> persistEntity(entity, chatId, requestId));
+      usageBatchWriter.enqueue(entity);
     } else {
       persistEntity(entity, chatId, requestId);
     }
