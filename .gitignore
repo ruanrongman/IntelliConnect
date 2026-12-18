@@ -46,3 +46,12 @@ build/
 ### Local Laya Jev runtime (models, CUDA wheels, caches and logs) ###
 laya-jev/.runtime/
 laya-jev/.venv/
+
+### Local private config & env files (never commit secrets) ###
+.env
+.env.local
+.env.*.local
+application-local.yaml
+application-local.yml
+src/main/resources/application-local.yaml
+src/main/resources/application-local.yml
