@@ -293,6 +293,18 @@ String knowledgeGraphic = knowledgeGraphicService.queryKnowledgeGraphic(question
 - **`jdk.VirtualThreadPinned = 1`**、`jdk.JavaMonitorEnter = 10`、仅 4 次 GC，JVM 内部无锁竞争、无虚拟线程钉死、无明显单点业务热点（最高单个业务方法 `HashMap.getNode` / `SHA5` JWT 验签均仅占 `1.29%`）；
 - **硬件天花板确认**：JVM 自身仅占用约 `26% ~ 32%` 用户态 CPU + `7% ~ 12%` 系统态 CPU，而整机 `machineTotal` 达 `100%`（同机承载 JVM + WSL2 Docker MySQL/Redis + Mock LLM + Node 压测机，且多轮对话每 3 轮触发后台记忆提取）。在当前 8 核单机全栈同机部署下，已基本榨干本机物理算力；若需继续冲击 **1000 ~ 5000 并发**，需要将中间件（MySQL/Redis）与压测机拆分至独立服务器或横向扩容多实例。
 
+---
+
+## 11. 未来多实例集群演进备忘
+
+若后续横向扩容为多实例集群，上述优化项需配合以下调整（完整说明见 [系统架构文档](architecture.md#多实例集群部署注意事项与演进备忘)）：
+
+1. **本地缓存一致性（`ShortTtlCache` & 图谱索引缓存）**：当前采用 JVM 进程内短 TTL 缓存（30s / 60s）是为了消除单轮对话 10+ 次配置查询的网络与序列化开销；集群模式下若需要配置修改秒级同步到所有节点，演进方向为 **保留本地 L1 缓存 + 增加 Redis Pub/Sub 失效广播**（写操作发布失效消息，各节点订阅清理本地缓存），也可临时设 `ai.metadata-cache.ttl-ms: 0` 关闭。
+2. **MySQL 连接池配额**：单实例默认 `max-active=80`（`DB_POOL_MAX_ACTIVE`），扩容前确认 `实例数 × max-active < MySQL max_connections`。
+3. **优雅停机**：`AsyncBatchWriter` 依赖 `SIGTERM` 触发 `@PreDestroy` 刷盘，滚动发布时避免直接 `kill -9`。
+4. **上游限流**：百炼等第三方模型的 RPM/TPM 按主账号合并计算，扩容多实例时需同步评估配额或增加令牌桶限流。
+
+
 
 
 
