@@ -1,0 +1,359 @@
+{
+  "startedAt": "2026-12-18T09:23:26.702Z",
+  "config": {
+    "baseUrl": "http://127.0.0.1:8080",
+    "productId": 1,
+    "stages": [
+      20,
+      30,
+      40,
+      50
+    ],
+    "durationSec": 15,
+    "timeoutMs": 60000,
+    "maxErrorRate": 0.05,
+    "maxP95E2eMs": 45000,
+    "maxP95TtftMs": 15000,
+    "chatMode": "vu"
+  },
+  "stages": [
+    {
+      "concurrency": 20,
+      "elapsedSec": 17.39,
+      "totalRequests": 161,
+      "successRequests": 161,
+      "failedRequests": 0,
+      "errorRate": 0,
+      "rps": 9.26,
+      "totalRps": 9.26,
+      "chunksPerSec": 147.7,
+      "firstByteMs": {
+        "count": 161,
+        "min": 16.9,
+        "avg": 85.3,
+        "p50": 69,
+        "p90": 174.9,
+        "p95": 219.6,
+        "p99": 317.2,
+        "max": 319.6
+      },
+      "ttftMs": {
+        "count": 161,
+        "min": 875,
+        "avg": 1588.8,
+        "p50": 1515.5,
+        "p90": 2052,
+        "p95": 2239.7,
+        "p99": 3588.1,
+        "max": 3715.8
+      },
+      "ttfsMs": {
+        "count": 161,
+        "min": 920.3,
+        "avg": 1645.4,
+        "p50": 1597.6,
+        "p90": 2128.8,
+        "p95": 2279.4,
+        "p99": 3588.2,
+        "max": 3780.3
+      },
+      "e2eMs": {
+        "count": 161,
+        "min": 1241.6,
+        "avg": 2033.2,
+        "p50": 1927.6,
+        "p90": 2806.5,
+        "p95": 2873.9,
+        "p99": 3708,
+        "max": 4439.7
+      },
+      "llmLatencyMs": {
+        "count": 161,
+        "min": 1184,
+        "avg": 1793.6,
+        "p50": 1674,
+        "p90": 2325,
+        "p95": 2370,
+        "p99": 3511,
+        "max": 4355
+      },
+      "backendOverheadMs": {
+        "count": 161,
+        "min": 56,
+        "avg": 239.6,
+        "p50": 219.8,
+        "p90": 476.5,
+        "p95": 501.7,
+        "p99": 536,
+        "max": 543.5
+      },
+      "avgCharsPerSec": 250.77,
+      "avgTokensPerSec": 156.34,
+      "usageSummary": {
+        "samples": 161,
+        "avgPromptTokens": 2272.5,
+        "avgCachedTokens": 1866.7,
+        "avgCompletionTokens": 46.3,
+        "avgReasoningTokens": 0,
+        "cacheHitRate": 0.8214
+      },
+      "errorBreakdown": {},
+      "mockLlmDelta": null
+    },
+    {
+      "concurrency": 30,
+      "elapsedSec": 17.03,
+      "totalRequests": 229,
+      "successRequests": 229,
+      "failedRequests": 0,
+      "errorRate": 0,
+      "rps": 13.44,
+      "totalRps": 13.44,
+      "chunksPerSec": 210.18,
+      "firstByteMs": {
+        "count": 229,
+        "min": 14,
+        "avg": 51.9,
+        "p50": 41.7,
+        "p90": 115.1,
+        "p95": 129.8,
+        "p99": 140.9,
+        "max": 144.9
+      },
+      "ttftMs": {
+        "count": 229,
+        "min": 773.3,
+        "avg": 1681.6,
+        "p50": 1481.6,
+        "p90": 2517.5,
+        "p95": 2912.2,
+        "p99": 3371.9,
+        "max": 3375
+      },
+      "ttfsMs": {
+        "count": 229,
+        "min": 823.2,
+        "avg": 1746,
+        "p50": 1600.2,
+        "p90": 2552,
+        "p95": 2965.8,
+        "p99": 3375.1,
+        "max": 3495.6
+      },
+      "e2eMs": {
+        "count": 229,
+        "min": 1151.4,
+        "avg": 2099.1,
+        "p50": 1951.7,
+        "p90": 2956.4,
+        "p95": 3503,
+        "p99": 4011.4,
+        "max": 4086.8
+      },
+      "llmLatencyMs": {
+        "count": 229,
+        "min": 1096,
+        "avg": 1928.4,
+        "p50": 1811,
+        "p90": 2728,
+        "p95": 2949,
+        "p99": 3517,
+        "max": 3543
+      },
+      "backendOverheadMs": {
+        "count": 229,
+        "min": 37.4,
+        "avg": 170.7,
+        "p50": 136.4,
+        "p90": 474.7,
+        "p95": 540.5,
+        "p99": 558.2,
+        "max": 568.8
+      },
+      "avgCharsPerSec": 230.99,
+      "avgTokensPerSec": 144.57,
+      "usageSummary": {
+        "samples": 229,
+        "avgPromptTokens": 2256.9,
+        "avgCachedTokens": 1842.6,
+        "avgCompletionTokens": 46.1,
+        "avgReasoningTokens": 0,
+        "cacheHitRate": 0.8164
+      },
+      "errorBreakdown": {},
+      "mockLlmDelta": null
+    },
+    {
+      "concurrency": 40,
+      "elapsedSec": 18.25,
+      "totalRequests": 332,
+      "successRequests": 332,
+      "failedRequests": 0,
+      "errorRate": 0,
+      "rps": 18.19,
+      "totalRps": 18.19,
+      "chunksPerSec": 267.88,
+      "firstByteMs": {
+        "count": 332,
+        "min": 11.8,
+        "avg": 69.9,
+        "p50": 41.7,
+        "p90": 173.7,
+        "p95": 181.5,
+        "p99": 219.4,
+        "max": 241.1
+      },
+      "ttftMs": {
+        "count": 332,
+        "min": 873.7,
+        "avg": 1604.9,
+        "p50": 1516.9,
+        "p90": 2243.4,
+        "p95": 2516.2,
+        "p99": 2852.6,
+        "max": 3441.1
+      },
+      "ttfsMs": {
+        "count": 332,
+        "min": 907.2,
+        "avg": 1680.5,
+        "p50": 1573.9,
+        "p90": 2291.7,
+        "p95": 2536.1,
+        "p99": 2852.7,
+        "max": 3520.4
+      },
+      "e2eMs": {
+        "count": 332,
+        "min": 1137.3,
+        "avg": 2011.6,
+        "p50": 1965,
+        "p90": 2619.5,
+        "p95": 2715.6,
+        "p99": 3075.2,
+        "max": 3897.1
+      },
+      "llmLatencyMs": {
+        "count": 332,
+        "min": 1087,
+        "avg": 1813.3,
+        "p50": 1835,
+        "p90": 2231,
+        "p95": 2438,
+        "p99": 2765,
+        "max": 3675
+      },
+      "backendOverheadMs": {
+        "count": 332,
+        "min": 34.5,
+        "avg": 198.3,
+        "p50": 131.7,
+        "p90": 524.6,
+        "p95": 609.4,
+        "p99": 622.3,
+        "max": 634.9
+      },
+      "avgCharsPerSec": 264.58,
+      "avgTokensPerSec": 169.56,
+      "usageSummary": {
+        "samples": 332,
+        "avgPromptTokens": 2272.6,
+        "avgCachedTokens": 1862.6,
+        "avgCompletionTokens": 44.2,
+        "avgReasoningTokens": 0,
+        "cacheHitRate": 0.8196
+      },
+      "errorBreakdown": {},
+      "mockLlmDelta": null
+    },
+    {
+      "concurrency": 50,
+      "elapsedSec": 16.86,
+      "totalRequests": 409,
+      "successRequests": 408,
+      "failedRequests": 1,
+      "errorRate": 0.0024,
+      "rps": 24.21,
+      "totalRps": 24.26,
+      "chunksPerSec": 358.93,
+      "firstByteMs": {
+        "count": 408,
+        "min": 12.6,
+        "avg": 92.8,
+        "p50": 76,
+        "p90": 198.4,
+        "p95": 251.6,
+        "p99": 317.2,
+        "max": 395.4
+      },
+      "ttftMs": {
+        "count": 408,
+        "min": 914.4,
+        "avg": 1574.7,
+        "p50": 1529.8,
+        "p90": 1963.7,
+        "p95": 2249.8,
+        "p99": 2605,
+        "max": 3264.3
+      },
+      "ttfsMs": {
+        "count": 408,
+        "min": 959.2,
+        "avg": 1658.9,
+        "p50": 1600,
+        "p90": 2232.6,
+        "p95": 2388.4,
+        "p99": 2629.8,
+        "max": 3267.8
+      },
+      "e2eMs": {
+        "count": 408,
+        "min": 1130.4,
+        "avg": 2009.5,
+        "p50": 1921.9,
+        "p90": 2671.1,
+        "p95": 2810.7,
+        "p99": 2987.6,
+        "max": 3709.3
+      },
+      "llmLatencyMs": {
+        "count": 408,
+        "min": 1088,
+        "avg": 1757.1,
+        "p50": 1695,
+        "p90": 2091,
+        "p95": 2241,
+        "p99": 2597,
+        "max": 3513
+      },
+      "backendOverheadMs": {
+        "count": 408,
+        "min": 36.5,
+        "avg": 252.4,
+        "p50": 191.4,
+        "p90": 683.2,
+        "p95": 815.6,
+        "p99": 863.9,
+        "max": 872.7
+      },
+      "avgCharsPerSec": 254.32,
+      "avgTokensPerSec": 161.45,
+      "usageSummary": {
+        "samples": 408,
+        "avgPromptTokens": 2270.6,
+        "avgCachedTokens": 1859.8,
+        "avgCompletionTokens": 45.4,
+        "avgReasoningTokens": 0,
+        "cacheHitRate": 0.8191
+      },
+      "errorBreakdown": {
+        "NET_ECONNRESET": 1
+      },
+      "mockLlmDelta": null
+    }
+  ],
+  "stoppedEarly": false,
+  "bottleneckStage": null,
+  "bottleneckReasons": [],
+  "finishedAt": "2026-12-18T09:24:45.282Z"
+}

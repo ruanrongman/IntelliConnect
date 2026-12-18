@@ -256,26 +256,53 @@ function executeStreamRequest(token, productId, workerId, seq, workerChatId) {
     });
 
     let ttftMs = null;
+    let ttfsMs = null;
     let firstByteMs = null;
     let messageEvents = 0;
+    let streamedText = '';
+    let usage = null;
     let sawComplete = false;
     let sseError = null;
     let settled = false;
     let sseBuffer = '';
     let currentEvent = 'message';
+    const SENTENCE_END_RE = /[。！？；.!?\n]/;
 
     const finish = (outcome) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       const e2eMs = performance.now() - start;
+      if (outcome.ok && ttfsMs === null && ttftMs !== null) {
+        ttfsMs = e2eMs;
+      }
+      const streamSec = ttftMs !== null ? Math.max(0.001, (e2eMs - ttftMs) / 1000) : null;
+      const replyChars = streamedText.length;
+      const charsPerSec = streamSec && replyChars > 0 ? replyChars / streamSec : null;
+      const completionTokens = usage && typeof usage.completionTokens === 'number'
+        ? usage.completionTokens
+        : null;
+      const tokensPerSec = streamSec && completionTokens && completionTokens > 0
+        ? completionTokens / streamSec
+        : null;
+      const llmLatencyMs = usage && typeof usage.latencyMs === 'number' && usage.latencyMs > 0
+        ? usage.latencyMs
+        : null;
+      const backendOverheadMs = llmLatencyMs !== null ? Math.max(0, e2eMs - llmLatencyMs) : null;
       resolve({
         ok: outcome.ok,
         errorType: outcome.errorType || null,
         statusCode: outcome.statusCode || 0,
         firstByteMs,
         ttftMs,
+        ttfsMs,
         e2eMs,
+        llmLatencyMs,
+        backendOverheadMs,
+        replyChars,
+        charsPerSec,
+        tokensPerSec,
+        usage,
         messageEvents,
       });
     };
@@ -328,13 +355,26 @@ function executeStreamRequest(token, productId, workerId, seq, workerChatId) {
               const data = line.slice(5).trim();
               if (currentEvent === 'message') {
                 messageEvents++;
+                streamedText += data;
                 if (ttftMs === null) {
                   ttftMs = performance.now() - start;
+                }
+                if (ttfsMs === null && SENTENCE_END_RE.test(data)) {
+                  ttfsMs = performance.now() - start;
+                }
+              } else if (currentEvent === 'usage') {
+                try {
+                  usage = JSON.parse(data);
+                } catch {
+                  // ignore malformed usage payload
                 }
               } else if (currentEvent === 'complete') {
                 sawComplete = true;
                 if (ttftMs === null) {
                   ttftMs = performance.now() - start;
+                }
+                if (ttfsMs === null) {
+                  ttfsMs = performance.now() - start;
                 }
               } else if (currentEvent === 'error') {
                 sseError = data || 'SSE_ERROR';
@@ -410,9 +450,34 @@ async function runStage(concurrency, token, productId) {
   const failed = total - success;
   const errorRate = total > 0 ? failed / total : 1;
 
+  const firstByteList = okResults.map((r) => r.firstByteMs).filter((v) => v !== null);
   const ttftList = okResults.map((r) => r.ttftMs).filter((v) => v !== null);
+  const ttfsList = okResults.map((r) => r.ttfsMs).filter((v) => v !== null);
   const e2eList = okResults.map((r) => r.e2eMs);
+  const llmLatencyList = okResults.map((r) => r.llmLatencyMs).filter((v) => v !== null);
+  const overheadList = okResults.map((r) => r.backendOverheadMs).filter((v) => v !== null);
+  const charsPerSecList = okResults.map((r) => r.charsPerSec).filter((v) => v !== null);
+  const tokensPerSecList = okResults.map((r) => r.tokensPerSec).filter((v) => v !== null);
+  const usageList = okResults.map((r) => r.usage).filter((v) => v !== null);
   const totalChunks = okResults.reduce((acc, r) => acc + r.messageEvents, 0);
+  const avgNum = (arr) =>
+    arr.length > 0 ? Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 100) / 100 : 0;
+
+  let usageSummary = null;
+  if (usageList.length > 0) {
+    const sumPrompt = usageList.reduce((a, u) => a + (u.promptTokens || 0), 0);
+    const sumCached = usageList.reduce((a, u) => a + (u.cachedTokens || 0), 0);
+    const sumCompletion = usageList.reduce((a, u) => a + (u.completionTokens || 0), 0);
+    const sumReasoning = usageList.reduce((a, u) => a + (u.reasoningTokens || 0), 0);
+    usageSummary = {
+      samples: usageList.length,
+      avgPromptTokens: Math.round((sumPrompt / usageList.length) * 10) / 10,
+      avgCachedTokens: Math.round((sumCached / usageList.length) * 10) / 10,
+      avgCompletionTokens: Math.round((sumCompletion / usageList.length) * 10) / 10,
+      avgReasoningTokens: Math.round((sumReasoning / usageList.length) * 10) / 10,
+      cacheHitRate: sumPrompt > 0 ? Math.round((sumCached / sumPrompt) * 10000) / 10000 : 0,
+    };
+  }
 
   return {
     concurrency,
@@ -424,8 +489,15 @@ async function runStage(concurrency, token, productId) {
     rps: Math.round((success / elapsedSec) * 100) / 100,
     totalRps: Math.round((total / elapsedSec) * 100) / 100,
     chunksPerSec: Math.round((totalChunks / elapsedSec) * 100) / 100,
+    firstByteMs: summarizeLatencies(firstByteList),
     ttftMs: summarizeLatencies(ttftList),
+    ttfsMs: summarizeLatencies(ttfsList),
     e2eMs: summarizeLatencies(e2eList),
+    llmLatencyMs: summarizeLatencies(llmLatencyList),
+    backendOverheadMs: summarizeLatencies(overheadList),
+    avgCharsPerSec: avgNum(charsPerSecList),
+    avgTokensPerSec: avgNum(tokensPerSecList),
+    usageSummary,
     errorBreakdown,
     mockLlmDelta: mockBefore && mockAfter
       ? {
@@ -484,14 +556,28 @@ function evaluateBottleneck(stage, history) {
 }
 
 function formatStageLine(s) {
-  return (
+  let line =
     `[C=${String(s.concurrency).padStart(4)}] ` +
     `ok=${s.successRequests}/${s.totalRequests} ` +
     `err=${(s.errorRate * 100).toFixed(2)}% | ` +
     `RPS=${s.rps.toFixed(1)} | ` +
-    `TTFT(p50/p95/p99)=${s.ttftMs.p50}/${s.ttftMs.p95}/${s.ttftMs.p99}ms | ` +
-    `E2E(p50/p95/p99)=${s.e2eMs.p50}/${s.e2eMs.p95}/${s.e2eMs.p99}ms`
-  );
+    `TTFT(p50/p95)=${s.ttftMs.p50}/${s.ttftMs.p95}ms | ` +
+    `TTFS(p50/p95)=${s.ttfsMs.p50}/${s.ttfsMs.p95}ms | ` +
+    `E2E(p50/p95)=${s.e2eMs.p50}/${s.e2eMs.p95}ms`;
+  if (s.avgTokensPerSec > 0 || s.avgCharsPerSec > 0) {
+    line += ` | speed=${s.avgCharsPerSec}ch/s`;
+    if (s.avgTokensPerSec > 0) {
+      line += ` (${s.avgTokensPerSec}tok/s)`;
+    }
+  }
+  if (s.usageSummary) {
+    line +=
+      ` | tok(in/out/cache)=${s.usageSummary.avgPromptTokens}/${s.usageSummary.avgCompletionTokens}/${(s.usageSummary.cacheHitRate * 100).toFixed(1)}%`;
+  }
+  if (s.backendOverheadMs && s.backendOverheadMs.count > 0) {
+    line += ` | overhead(p50)=${s.backendOverheadMs.p50}ms`;
+  }
+  return line;
 }
 
 async function main() {
