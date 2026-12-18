@@ -22,12 +22,14 @@ package top.rslly.iot.services.agent;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.transaction.annotation.Transactional;
 import top.rslly.iot.dao.*;
 import top.rslly.iot.models.ProductAsrEntity;
+import top.rslly.iot.models.WxUserEntity;
 import top.rslly.iot.utility.ai.voice.ASR.AsrServiceFactory;
 import top.rslly.iot.models.ProductEntity;
 import top.rslly.iot.models.WxProductBindEntity;
@@ -66,69 +68,131 @@ public class ProductAsrServiceImpl implements ProductAsrService {
   @Override
   @Transactional(readOnly = true)
   public JsonResult<?> getProductAsr(String token) {
-    return getProductAsr(token, Pageable.unpaged(), null);
-  }
-
-  @Override
-  @Transactional(readOnly = true)
-  public JsonResult<?> getProductAsrPage(String token, int pageNum, int pageSize,
-      Integer productId) {
-    if (pageNum < 1 || pageSize < 1
-        || (productId != null && productId < 1)
-        || (long) (pageNum - 1) * pageSize > Integer.MAX_VALUE) {
-      return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
-    }
-    Pageable pageable = PageRequest.of(pageNum - 1, pageSize, Sort.by("id"));
-    return getProductAsr(token, pageable, productId);
-  }
-
-  private JsonResult<?> getProductAsr(String token, Pageable pageable, Integer productId) {
     String tokenDeal = token.replace(JwtTokenUtil.TOKEN_PREFIX, "");
     String role = JwtTokenUtil.getUserRole(tokenDeal);
     String username = JwtTokenUtil.getUsername(tokenDeal);
-    boolean admin = "[ROLE_admin]".equals(role);
-    List<Integer> productIds = List.of();
-    if ("ROLE_wx_user".equals(role)) {
-      var users = wxUserRepository.findAllByName(username);
-      if (users.isEmpty()) {
+    Pageable pageable = Pageable.unpaged();
+    Page<ProductAsrEntity> result;
+    if (role.equals("ROLE_" + "wx_user")) {
+      List<WxUserEntity> wxUserEntityList = wxUserRepository.findAllByName(username);
+      if (wxUserEntityList.isEmpty()) {
         return ResultTool.fail(ResultCode.COMMON_FAIL);
       }
-      var user = users.getFirst();
-      productIds =
-          wxProductBindRepository.findAllByAppidAndOpenid(user.getAppid(), user.getOpenid())
-              .stream().map(WxProductBindEntity::getProductId).distinct().toList();
-    } else if (!admin) {
-      var users = userRepository.findAllByUsername(username);
-      if (users.isEmpty()) {
+      String appid = wxUserEntityList.getFirst().getAppid();
+      String openid = wxUserEntityList.getFirst().getOpenid();
+      List<Integer> productIdList = wxProductBindRepository.findAllByAppidAndOpenid(appid, openid)
+          .stream()
+          .map(WxProductBindEntity::getProductId)
+          .distinct()
+          .toList();
+      result = productIdList.isEmpty() ? Page.empty(pageable)
+          : productAsrRepository.findAllByProductIdIn(productIdList, pageable);
+    } else if (!role.equals("[ROLE_admin]")) {
+      var userList = userRepository.findAllByUsername(username);
+      if (userList.isEmpty()) {
         return ResultTool.fail(ResultCode.COMMON_FAIL);
       }
-      productIds = userProductBindRepository.findAllByUserId(users.getFirst().getId())
-          .stream().map(UserProductBindEntity::getProductId).distinct().toList();
-    }
-
-    if (productId != null) {
-      productIds = admin || productIds.contains(productId) ? List.of(productId) : List.of();
-    }
-
-    Page<ProductAsrEntity> entries;
-    if (admin && productId == null) {
-      entries = productAsrRepository.findAll(pageable);
+      int userId = userList.getFirst().getId();
+      List<Integer> productIdList = userProductBindRepository.findAllByUserId(userId)
+          .stream()
+          .map(UserProductBindEntity::getProductId)
+          .distinct()
+          .toList();
+      result = productIdList.isEmpty() ? Page.empty(pageable)
+          : productAsrRepository.findAllByProductIdIn(productIdList, pageable);
     } else {
-      entries = productIds.isEmpty() ? Page.empty(pageable)
-          : productAsrRepository.findAllByProductIdIn(productIds, pageable);
+      result = productAsrRepository.findAll(pageable);
     }
-    if (entries.isEmpty()) {
-      return ResultTool.success(pageable.isPaged() ? entries : List.of());
+    if (result.isEmpty()) {
+      return ResultTool.success(List.of());
     }
-    List<Integer> pageProductIds = entries.stream().map(ProductAsrEntity::getProductId)
-        .distinct().toList();
-    Map<Integer, String> productNames = productRepository.findAllByIdIn(pageProductIds).stream()
-        .filter(product -> product.getProductName() != null)
-        .collect(Collectors.toMap(ProductEntity::getId, ProductEntity::getProductName));
-    Page<ProductAsrResponse> result =
-        entries.map(entry -> new ProductAsrResponse(entry.getId(), entry.getProviderName(),
-            entry.getAsrName(), productNames.get(entry.getProductId()), entry.getProductId()));
-    return ResultTool.success(pageable.isPaged() ? result : result.getContent());
+    return ResultTool.success(productAsrResponsePage(result).getContent());
+  }
+
+  @Override
+  public JsonResult<?> getProductAsrPage(String token, int pageNum, int pageSize,
+      Integer productId) {
+    if (pageNum < 1 || pageSize < 1 || productId != null && productId < 1
+        || (long) (pageNum - 1) * pageSize > Integer.MAX_VALUE) {
+      return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
+    }
+    String tokenDeal = token.replace(JwtTokenUtil.TOKEN_PREFIX, "");
+    String role = JwtTokenUtil.getUserRole(tokenDeal);
+    String username = JwtTokenUtil.getUsername(tokenDeal);
+    Pageable pageable = PageRequest.of(pageNum - 1, pageSize, Sort.by(Sort.Direction.ASC, "id"));
+    Page<ProductAsrResponse> result;
+    if (role.equals("ROLE_" + "wx_user")) {
+      List<WxUserEntity> wxUserEntityList = wxUserRepository.findAllByName(username);
+      if (wxUserEntityList.isEmpty()) {
+        return ResultTool.fail(ResultCode.COMMON_FAIL);
+      }
+      String appid = wxUserEntityList.getFirst().getAppid();
+      String openid = wxUserEntityList.getFirst().getOpenid();
+      List<Integer> productIdList = wxProductBindRepository.findAllByAppidAndOpenid(appid, openid)
+          .stream()
+          .map(WxProductBindEntity::getProductId)
+          .distinct()
+          .toList();
+      if (productId != null) {
+        productIdList = productIdList.contains(productId) ? List.of(productId) : List.of();
+      }
+      if (productIdList.isEmpty()) {
+        result = emptyProductAsrPage(pageable);
+      } else {
+        Page<ProductAsrEntity> productAsrEntityList =
+            productAsrRepository.findAllByProductIdIn(productIdList, pageable);
+        result = productAsrResponsePage(productAsrEntityList);
+      }
+    } else if (!role.equals("[ROLE_admin]")) {
+      var userList = userRepository.findAllByUsername(username);
+      if (userList.isEmpty()) {
+        return ResultTool.fail(ResultCode.COMMON_FAIL);
+      }
+      int userId = userList.getFirst().getId();
+      List<Integer> productIdList = userProductBindRepository.findAllByUserId(userId)
+          .stream()
+          .map(UserProductBindEntity::getProductId)
+          .distinct()
+          .toList();
+      if (productId != null) {
+        productIdList = productIdList.contains(productId) ? List.of(productId) : List.of();
+      }
+      if (productIdList.isEmpty()) {
+        result = emptyProductAsrPage(pageable);
+      } else {
+        Page<ProductAsrEntity> productAsrEntityList =
+            productAsrRepository.findAllByProductIdIn(productIdList, pageable);
+        result = productAsrResponsePage(productAsrEntityList);
+      }
+    } else {
+      Page<ProductAsrEntity> productAsrEntityList;
+      if (productId == null) {
+        productAsrEntityList = productAsrRepository.findAll(pageable);
+      } else {
+        productAsrEntityList =
+            productAsrRepository.findAllByProductId(productId, pageable);
+      }
+      result = productAsrResponsePage(productAsrEntityList);
+    }
+    return ResultTool.success(result);
+  }
+
+  private Page<ProductAsrResponse> productAsrResponsePage(
+      Page<ProductAsrEntity> productAsrEntityList) {
+    List<Integer> productIdList = productAsrEntityList.stream()
+        .map(ProductAsrEntity::getProductId)
+        .distinct()
+        .toList();
+    Map<Integer, String> productIdMap = productIdList.isEmpty() ? Map.of()
+        : productRepository.findAllByIdIn(productIdList).stream()
+            .filter(product -> product.getProductName() != null)
+            .collect(Collectors.toMap(ProductEntity::getId, ProductEntity::getProductName));
+    return productAsrEntityList.map(productAsrEntity -> new ProductAsrResponse(
+        productAsrEntity.getId(),
+        productAsrEntity.getProviderName(),
+        productAsrEntity.getAsrName(),
+        productIdMap.get(productAsrEntity.getProductId()),
+        productAsrEntity.getProductId()));
   }
 
   @Override
@@ -187,5 +251,9 @@ public class ProductAsrServiceImpl implements ProductAsrService {
     }
     var result = productAsrRepository.deleteAllById(id);
     return ResultTool.success(result);
+  }
+
+  private Page<ProductAsrResponse> emptyProductAsrPage(Pageable pageable) {
+    return new PageImpl<>(List.of(), pageable, 0);
   }
 }

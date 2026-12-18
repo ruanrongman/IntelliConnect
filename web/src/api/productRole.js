@@ -5,6 +5,13 @@ export const getProductRole = (data) =>
     url: '/api/v2/productRole',
     method: 'get',
   })
+
+export const getProductRolePage = (params) =>
+  request({
+    url: '/api/v2/productRole/page',
+    method: 'get',
+    params,
+  })
   export const postProductRole = (data) =>
     request({
       url: '/api/v2/productRole',

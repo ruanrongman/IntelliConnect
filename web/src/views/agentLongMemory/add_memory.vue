@@ -79,6 +79,7 @@ import { useRouter } from 'vue-router';
 import { postLongMemory } from '@/api/agentLongMemory';
 import { getProduct } from '@/api/product';
 
+const emit = defineEmits(['created']);
 const router = useRouter();
 const visible = ref(false);
 const options = ref([]);
@@ -133,6 +134,7 @@ const handleSubmit = () => {
       if (errorCode == 200) {
         message.success("创建成功!");
         visible.value = false;
+        emit('created');
       } else if (errorCode == 2001) {
         router.push('/login');
       } else {

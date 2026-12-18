@@ -13,6 +13,13 @@ export const getLongMemoryByProductId = (params) =>
     params
   })
 
+export const getLongMemoryPage = (params) =>
+  request({
+    url: '/api/v2/longMemory/page',
+    method: 'get',
+    params,
+  })
+
 export const fastInitLongMemory = (data) =>
   request({
     url: '/api/v2/longMemoryFastInit',

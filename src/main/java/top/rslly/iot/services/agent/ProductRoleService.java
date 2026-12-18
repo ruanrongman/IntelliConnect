@@ -38,6 +38,8 @@ public interface ProductRoleService {
 
   JsonResult<?> getProductRole(String token);
 
+  JsonResult<?> getProductRolePage(String token, int pageNum, int pageSize, Integer productId);
+
   JsonResult<?> postProductRole(ProductRole productRole);
 
   JsonResult<?> putProductRole(ProductRole productRole);

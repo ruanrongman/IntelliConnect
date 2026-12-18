@@ -2,10 +2,16 @@
   <div class="model-container">
     <HeaderCard :device="homeData"/>
     <div class="model-content">
-    <div class="model-bar">
-      <addMemory></addMemory>
-    </div>
-    <Mytable></Mytable>
+      <div class="model-bar">
+        <addMemory @created="table?.refresh()" />
+        <ProductFilter
+          id="long-memory-product-filter"
+          search-by-id
+          omit-label
+          @change="table?.filterByProduct($event)"
+        />
+      </div>
+      <Mytable ref="table" />
     </div>
   </div>
 </template>
@@ -14,8 +20,10 @@
 import HeaderCard from './HeaderCard.vue'
 import addMemory from './add_memory.vue'
 import Mytable from './Mytable.vue';
+import ProductFilter from '@/components/ProductFilter.vue'
 import { getConnectedNum } from '@/api/connectedNum'
-import { reactive, onUnmounted } from 'vue'
+import { reactive, ref, onUnmounted } from 'vue'
+const table = ref(null)
 let homeData = reactive({
       num: 0,
       connected: 0,
@@ -64,8 +72,9 @@ onUnmounted(() => {
 
   .model-bar {
       display: flex;
-      justify-content: space-between;
+      flex-wrap: wrap;
       align-items: center;
+      gap: 16px;
       margin-bottom: 24px;
       padding-bottom: 24px;
       border-bottom: 1px solid #f0f0f0;

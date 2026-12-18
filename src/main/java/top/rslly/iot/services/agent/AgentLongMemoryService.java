@@ -35,6 +35,8 @@ public interface AgentLongMemoryService {
 
   JsonResult<?> getLongMemory(String token);
 
+  JsonResult<?> getLongMemoryPage(String token, int pageNum, int pageSize, Integer productId);
+
   JsonResult<?> getLongMemoryByProductId(int productId);
 
   List<AgentLongMemoryDescription> getDescription(int productId);

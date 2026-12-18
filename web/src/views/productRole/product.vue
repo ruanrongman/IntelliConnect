@@ -90,6 +90,7 @@ import { postProductRole } from '@/api/productRole';
 import { getProduct } from '@/api/product';  
 import voiceOptionsData, { filterVoiceOption } from './voiceOptions.js'  // 重命名导入
 
+const emit = defineEmits(['created']);
 const visible = ref(false);  
 const options = ref([]);  
 
@@ -154,6 +155,7 @@ const handleSubmit = async () => {
       formState.roleIntroduction = '';
       formState.voice = '';
       visible.value = false;
+      emit('created');
     } else if (Number(errorCode) === 3006) {
       message.error("青少年模式已开启，该角色内容不符合未成年人保护要求，请修改后重试");
     } else if (Number(errorCode) === 3007) {

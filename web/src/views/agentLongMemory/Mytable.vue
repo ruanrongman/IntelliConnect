@@ -1,30 +1,16 @@
 <template>
   <div>
-    <div class="search-bar">
-      <a-select
-        v-model:value="selectedProductId"
-        :options="productOptions"
-        :loading="productOptionsLoading"
-        placeholder="按产品筛选"
-        aria-label="按产品筛选"
-        allowClear
-        show-search
-        :filter-option="filterProductOption"
-        class="product-filter"
-        @change="handleFilterChange"
-      />
-      <a-button v-if="selectedProductId !== null" @click="handleFilterChange(null)">
-        重置
-      </a-button>
-    </div>
+    <a-alert v-if="loadError" :message="loadError" type="error" show-icon />
     <!-- 数据表格 -->
     <a-table
       :columns="columns"
       :data-source="dataSource"
       :pagination="pagination"
-      :loading="tableLoading"
+      :loading="loading"
+      :scroll="{ x: 1180 }"
+      table-layout="fixed"
       row-key="id"
-      @change="handleTableChange"
+      @change="changePage"
     >
       <template #action="{ record }">
         <div class="action-buttons">
@@ -100,75 +86,32 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, reactive, watch } from 'vue';
+import { ref, reactive } from 'vue';
 import { message, Modal } from 'ant-design-vue'; // 从这里导入 Modal
 import { useRouter } from 'vue-router';
 // 引入新的API
 import {
-  getLongMemory,
-  getLongMemoryByProductId,
+  getLongMemoryPage,
   postLongMemory,
   deleteLongMemory,
 } from '@/api/agentLongMemory';
-import { getProduct } from '@/api/product';
+import { useProductTablePage } from '@/hooks/useProductTablePage';
 // 引入图标
 import { EditOutlined, DeleteOutlined } from '@ant-design/icons-vue';
 
 const router = useRouter();
 
-const pagination = reactive({
-  current: 1,
-  pageSize: 5,
-});
+const {
+  records: dataSource,
+  pagination,
+  loading,
+  loadError,
+  changePage,
+  filterByProduct,
+  refresh: fetchLongMemory,
+} = useProductTablePage(getLongMemoryPage, 5);
 
-const dataSource = ref([]);
-const tableLoading = ref(false);
-const selectedProductId = ref(null);
-const productOptions = ref([]);
-const productOptionsLoading = ref(false);
-
-const filterProductOption = (input, option) => {
-  return `${option.label} ${option.value}`.toLowerCase().includes(input.toLowerCase());
-};
-
-const handleFilterChange = (value) => {
-  selectedProductId.value = value ?? null;
-  pagination.current = 1;
-  dataSource.value = [];
-  fetchLongMemory({ force: true });
-};
-
-const handleTableChange = ({ current, pageSize }) => {
-  pagination.current = current;
-  pagination.pageSize = pageSize;
-};
-
-watch(() => dataSource.value.length, (total) => {
-  const maxPage = Math.max(1, Math.ceil(total / pagination.pageSize));
-  pagination.current = Math.min(pagination.current, maxPage);
-});
-
-const fetchProductList = async () => {
-  productOptionsLoading.value = true;
-  try {
-    const { data, errorCode } = (await getProduct()).data;
-    if (errorCode == 2001) {
-      router.push('/login');
-      return;
-    }
-    productOptions.value = errorCode == 200 && Array.isArray(data)
-      ? data.map((item) => ({
-        value: item.id,
-        label: item.productName || `产品ID: ${item.id}`,
-      }))
-      : [];
-  } catch (err) {
-    console.error('获取产品列表失败:', err);
-    message.error('获取产品列表失败');
-  } finally {
-    productOptionsLoading.value = false;
-  }
-};
+defineExpose({ refresh: fetchLongMemory, filterByProduct });
 
 // 表格列定义
 const columns = [
@@ -182,22 +125,31 @@ const columns = [
     title: '想要记忆的概念',
     dataIndex: 'memoryKey',
     key: 'memoryKey',
+    width: 180,
   },
   {
     title: '描述',
     dataIndex: 'description',
     key: 'description',
+    width: 220,
   },
   {
     title: '记忆内容',
     dataIndex: 'memoryValue',
     key: 'memoryValue',
+    width: 280,
   },
   {
     title: '产品ID',
     dataIndex: 'productId',
     key: 'productId',
     width: 100,
+  },
+  {
+    title: '产品名称',
+    dataIndex: 'productName',
+    key: 'productName',
+    width: 170,
   },
   {
     title: '操作',
@@ -220,56 +172,11 @@ const formState = reactive({
   productId: null,
 });
 
-let intervalId;
-let latestRequestId = 0;
-let requestInFlight = false;
-
-onMounted(() => {
-  fetchProductList();
-  fetchLongMemory({ force: true });
-  // 每1秒钟刷新一次数据
-  intervalId = setInterval(fetchLongMemory, 1000);
-});
-
-onUnmounted(() => {
-  clearInterval(intervalId);
-  latestRequestId++;
-});
-
-// 获取数据
-const fetchLongMemory = async ({ force = false } = {}) => {
-  if (requestInFlight && !force) return;
-  requestInFlight = true;
-  const requestId = ++latestRequestId;
-  const productId = selectedProductId.value;
-  if (force) tableLoading.value = true;
-  try {
-    const res = await (productId === null
-      ? getLongMemory()
-      : getLongMemoryByProductId({ productId }));
-    if (requestId !== latestRequestId) return;
-    const { data, errorCode } = res.data;
-    if (errorCode == 2001) {
-      router.push('/login');
-      return;
-    }
-    dataSource.value = errorCode == 200 && Array.isArray(data) ? data : [];
-  } catch (err) {
-    if (requestId !== latestRequestId) return;
-    console.error('获取长期记忆失败:', err);
-    message.error('获取数据失败');
-  } finally {
-    if (requestId === latestRequestId) {
-      requestInFlight = false;
-      tableLoading.value = false;
-    }
-  }
-};
-
 // 打开编辑模态框
 const handleEdit = (record) => {
   // 填充表单数据
-  Object.assign(formState, record);
+  const { id, memoryKey, description, memoryValue, productId } = record;
+  Object.assign(formState, { id, memoryKey, description, memoryValue, productId });
   modalVisible.value = true;
 };
 
@@ -289,7 +196,7 @@ const handleModalOk = async () => {
     if (res.data.errorCode == 200) {
       message.success('修改成功');
       modalVisible.value = false;
-      fetchLongMemory({ force: true }); // 刷新列表
+      fetchLongMemory(); // 刷新列表
     } else if (res.data.errorCode == 2001) {
       router.push('/login');
     } else {
@@ -326,7 +233,7 @@ const doDelete = async (id) => {
     const res = await deleteLongMemory({ id });
     if (res.data.errorCode == 200) {
       message.success('删除成功');
-      fetchLongMemory({ force: true }); // 刷新列表
+      fetchLongMemory(); // 刷新列表
     } else if (res.data.errorCode == 2001) {
       router.push('/login');
     } else {
@@ -340,16 +247,11 @@ const doDelete = async (id) => {
 </script>
 
 <style scoped>
-.search-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
+:deep(.ant-table-thead > tr > th) {
+  white-space: nowrap;
 }
-.product-filter {
-  width: 220px;
-  max-width: 100%;
+:deep(.ant-table-tbody > tr > td) {
+  overflow-wrap: anywhere;
 }
 .action-buttons {
   display: flex;

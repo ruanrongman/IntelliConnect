@@ -33,10 +33,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.MediaType;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import top.rslly.iot.services.SafetyServiceImpl;
+import top.rslly.iot.param.response.AgentLongMemoryResponse;
 import top.rslly.iot.services.agent.AgentLongMemoryServiceImpl;
 import top.rslly.iot.utility.result.ResultCode;
 import top.rslly.iot.utility.result.ResultTool;
@@ -55,6 +58,30 @@ class ToolLongMemoryTest {
     ReflectionTestUtils.setField(controller, "safetyService", safetyService);
     ReflectionTestUtils.setField(controller, "agentLongMemoryService", memoryService);
     mvc = MockMvcBuilders.standaloneSetup(controller).build();
+  }
+
+  @Test
+  void pageReturnsProductNamesAndPaginationMetadata() throws Exception {
+    var memory = new AgentLongMemoryResponse(8, 12, "Product 12", "city", "User city", "Beijing");
+    doReturn(ResultTool.success(new PageImpl<>(List.of(memory), PageRequest.of(1, 1), 3)))
+        .when(memoryService).getLongMemoryPage("test-token", 2, 1, 12);
+
+    mvc.perform(get("/api/v2/longMemory/page").header("Authorization", "test-token")
+        .param("pageNum", "2").param("pageSize", "1").param("productId", "12"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(3))
+        .andExpect(jsonPath("$.data.number").value(1))
+        .andExpect(jsonPath("$.data.content[0].productName").value("Product 12"))
+        .andExpect(jsonPath("$.data.content[0].memoryValue").value("Beijing"));
+    verify(memoryService).getLongMemoryPage("test-token", 2, 1, 12);
+  }
+
+  @Test
+  void pageRequiresPagingParametersAndAuthorization() throws Exception {
+    mvc.perform(get("/api/v2/longMemory/page").header("Authorization", "test-token"))
+        .andExpect(status().isBadRequest());
+    mvc.perform(get("/api/v2/longMemory/page").param("pageNum", "1").param("pageSize", "5"))
+        .andExpect(status().isBadRequest());
+    verifyNoInteractions(memoryService);
   }
 
   @Test
