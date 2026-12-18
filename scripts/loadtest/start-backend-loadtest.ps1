@@ -1,5 +1,5 @@
 param(
-    [string]$JdkHome = "C:\Users\jiahui\.jdks\ms-21.0.13.0.2",
+    [string]$JdkHome = "",
     [string]$JarPath = "target\IntelliConnect-1.8-SNAPSHOT.jar",
     [string]$MockLlmUrl = "http://127.0.0.1:18089",
     [int]$ServerPort = 8080,
@@ -9,19 +9,31 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-if (-not (Test-Path "$JdkHome\bin\java.exe")) {
-    if (Test-Path "C:\Users\Lenovo\.jdks\ms-21.0.9\bin\java.exe") {
-        $JdkHome = "C:\Users\Lenovo\.jdks\ms-21.0.9"
+$javaExe = $null
+if (-not [string]::IsNullOrWhiteSpace($JdkHome)) {
+    $candidate = Join-Path $JdkHome "bin\java.exe"
+    if (Test-Path $candidate) {
+        $javaExe = $candidate
     } else {
-        throw "JDK 21 not found at $JdkHome. Pass -JdkHome explicitly."
+        throw "Java executable not found at $candidate. Check -JdkHome."
     }
+} elseif (-not [string]::IsNullOrWhiteSpace($env:JAVA_HOME) -and (Test-Path (Join-Path $env:JAVA_HOME "bin\java.exe"))) {
+    $javaExe = Join-Path $env:JAVA_HOME "bin\java.exe"
+} else {
+    $javaCmd = Get-Command java -ErrorAction SilentlyContinue
+    if ($javaCmd) {
+        $javaExe = $javaCmd.Source
+    }
+}
+
+if (-not $javaExe) {
+    throw "JDK 21 not found. Set JAVA_HOME, add java to PATH, or pass -JdkHome explicitly."
 }
 
 if (-not (Test-Path $JarPath)) {
     throw "JAR not found at $JarPath. Build first with: .\mvnw.cmd clean package -DskipTests"
 }
 
-$javaExe = "$JdkHome\bin\java.exe"
 Write-Host "[LoadTest Backend] Starting with $javaExe (Xms=$Xms, Xmx=$Xmx, MockLLM=$MockLlmUrl)"
 
 & $javaExe `
