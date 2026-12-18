@@ -20,23 +20,33 @@
 package top.rslly.iot.services.agent;
 
 import org.springframework.stereotype.Service;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.transaction.annotation.Transactional;
 import top.rslly.iot.dao.*;
 import top.rslly.iot.models.AgentLongMemoryEntity;
 import top.rslly.iot.models.WxUserEntity;
+import top.rslly.iot.models.ProductEntity;
+import top.rslly.iot.models.UserProductBindEntity;
+import top.rslly.iot.models.WxProductBindEntity;
 import top.rslly.iot.param.prompt.AgentLongMemoryDescription;
 import top.rslly.iot.param.request.AgentLongMemory;
 import top.rslly.iot.param.request.AgentLongMemoryFastInitParam;
 import top.rslly.iot.param.request.AgentLongMemoryToolParam;
+import top.rslly.iot.param.response.AgentLongMemoryResponse;
 import top.rslly.iot.utility.JwtTokenUtil;
 import top.rslly.iot.utility.result.JsonResult;
 import top.rslly.iot.utility.result.ResultCode;
 import top.rslly.iot.utility.result.ResultTool;
 
 import jakarta.annotation.Resource;
-import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 public class AgentLongMemoryServiceImpl implements AgentLongMemoryService {
@@ -64,52 +74,134 @@ public class AgentLongMemoryServiceImpl implements AgentLongMemoryService {
   }
 
   @Override
+  @Transactional(readOnly = true)
   public JsonResult<?> getLongMemory(String token) {
-    String token_deal = token.replace(JwtTokenUtil.TOKEN_PREFIX, "");
-    String role = JwtTokenUtil.getUserRole(token_deal);
-    String username = JwtTokenUtil.getUsername(token_deal);
-    List<AgentLongMemoryEntity> result;
+    String tokenDeal = token.replace(JwtTokenUtil.TOKEN_PREFIX, "");
+    String role = JwtTokenUtil.getUserRole(tokenDeal);
+    String username = JwtTokenUtil.getUsername(tokenDeal);
+    Pageable pageable = Pageable.unpaged();
+    Page<AgentLongMemoryEntity> result;
     if (role.equals("ROLE_" + "wx_user")) {
-      if (wxUserRepository.findAllByName(username).isEmpty()) {
-        return ResultTool.fail(ResultCode.COMMON_FAIL);
-      }
       List<WxUserEntity> wxUserEntityList = wxUserRepository.findAllByName(username);
-      String appid = wxUserEntityList.get(0).getAppid();
-      String openid = wxUserEntityList.get(0).getOpenid();
-      result = new ArrayList<>();
-      var wxBindProductResponseList =
-          wxProductBindRepository.findAllByAppidAndOpenid(appid, openid);
-      if (wxBindProductResponseList.isEmpty()) {
+      if (wxUserEntityList.isEmpty()) {
         return ResultTool.fail(ResultCode.COMMON_FAIL);
       }
-      for (var s : wxBindProductResponseList) {
-        List<AgentLongMemoryEntity> agentLongMemoryEntities =
-            agentLongMemoryRepository.findAllByProductId(s.getProductId());
-        result.addAll(agentLongMemoryEntities);
+      String appid = wxUserEntityList.getFirst().getAppid();
+      String openid = wxUserEntityList.getFirst().getOpenid();
+      List<Integer> productIdList = wxProductBindRepository.findAllByAppidAndOpenid(appid, openid)
+          .stream()
+          .map(WxProductBindEntity::getProductId)
+          .distinct()
+          .toList();
+      result = productIdList.isEmpty() ? Page.empty(pageable)
+          : agentLongMemoryRepository.findAllByProductIdIn(productIdList, pageable);
+    } else if (!role.equals("[ROLE_admin]")) {
+      var userList = userRepository.findAllByUsername(username);
+      if (userList.isEmpty()) {
+        return ResultTool.fail(ResultCode.COMMON_FAIL);
+      }
+      int userId = userList.getFirst().getId();
+      List<Integer> productIdList = userProductBindRepository.findAllByUserId(userId)
+          .stream()
+          .map(UserProductBindEntity::getProductId)
+          .distinct()
+          .toList();
+      result = productIdList.isEmpty() ? Page.empty(pageable)
+          : agentLongMemoryRepository.findAllByProductIdIn(productIdList, pageable);
+    } else {
+      result = agentLongMemoryRepository.findAll(pageable);
+    }
+    if (result.isEmpty()) {
+      return ResultTool.fail(ResultCode.COMMON_FAIL);
+    }
+    return ResultTool.success(result.getContent());
+  }
+
+  @Override
+  public JsonResult<?> getLongMemoryPage(String token, int pageNum, int pageSize,
+      Integer productId) {
+    if (pageNum < 1 || pageSize < 1 || productId != null && productId < 1
+        || (long) (pageNum - 1) * pageSize > Integer.MAX_VALUE) {
+      return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
+    }
+    String tokenDeal = token.replace(JwtTokenUtil.TOKEN_PREFIX, "");
+    String role = JwtTokenUtil.getUserRole(tokenDeal);
+    String username = JwtTokenUtil.getUsername(tokenDeal);
+    Pageable pageable = PageRequest.of(pageNum - 1, pageSize, Sort.by(Sort.Direction.ASC, "id"));
+    Page<AgentLongMemoryResponse> result;
+    if (role.equals("ROLE_" + "wx_user")) {
+      List<WxUserEntity> wxUserEntityList = wxUserRepository.findAllByName(username);
+      if (wxUserEntityList.isEmpty()) {
+        return ResultTool.fail(ResultCode.COMMON_FAIL);
+      }
+      String appid = wxUserEntityList.getFirst().getAppid();
+      String openid = wxUserEntityList.getFirst().getOpenid();
+      List<Integer> productIdList = wxProductBindRepository.findAllByAppidAndOpenid(appid, openid)
+          .stream()
+          .map(WxProductBindEntity::getProductId)
+          .distinct()
+          .toList();
+      if (productId != null) {
+        productIdList = productIdList.contains(productId) ? List.of(productId) : List.of();
+      }
+      if (productIdList.isEmpty()) {
+        result = emptyAgentLongMemoryPage(pageable);
+      } else {
+        Page<AgentLongMemoryEntity> agentLongMemoryEntityList =
+            agentLongMemoryRepository.findAllByProductIdIn(productIdList, pageable);
+        result = agentLongMemoryResponsePage(agentLongMemoryEntityList);
       }
     } else if (!role.equals("[ROLE_admin]")) {
       var userList = userRepository.findAllByUsername(username);
       if (userList.isEmpty()) {
         return ResultTool.fail(ResultCode.COMMON_FAIL);
       }
-      int userId = userList.get(0).getId();
-      result = new ArrayList<>();
-      var userProductBindEntityList = userProductBindRepository.findAllByUserId(userId);
-      if (userProductBindEntityList.isEmpty()) {
-        return ResultTool.fail(ResultCode.COMMON_FAIL);
+      int userId = userList.getFirst().getId();
+      List<Integer> productIdList = userProductBindRepository.findAllByUserId(userId)
+          .stream()
+          .map(UserProductBindEntity::getProductId)
+          .distinct()
+          .toList();
+      if (productId != null) {
+        productIdList = productIdList.contains(productId) ? List.of(productId) : List.of();
       }
-      for (var s : userProductBindEntityList) {
-        List<AgentLongMemoryEntity> agentLongMemoryEntities =
-            agentLongMemoryRepository.findAllByProductId(s.getProductId());
-        result.addAll(agentLongMemoryEntities);
+      if (productIdList.isEmpty()) {
+        result = emptyAgentLongMemoryPage(pageable);
+      } else {
+        Page<AgentLongMemoryEntity> agentLongMemoryEntityList =
+            agentLongMemoryRepository.findAllByProductIdIn(productIdList, pageable);
+        result = agentLongMemoryResponsePage(agentLongMemoryEntityList);
       }
     } else {
-      result = agentLongMemoryRepository.findAll();
+      Page<AgentLongMemoryEntity> agentLongMemoryEntityList;
+      if (productId == null) {
+        agentLongMemoryEntityList = agentLongMemoryRepository.findAll(pageable);
+      } else {
+        agentLongMemoryEntityList =
+            agentLongMemoryRepository.findAllByProductId(productId, pageable);
+      }
+      result = agentLongMemoryResponsePage(agentLongMemoryEntityList);
     }
-    if (result.isEmpty()) {
-      return ResultTool.fail(ResultCode.COMMON_FAIL);
-    } else
-      return ResultTool.success(result);
+    return ResultTool.success(result);
+  }
+
+  private Page<AgentLongMemoryResponse> agentLongMemoryResponsePage(
+      Page<AgentLongMemoryEntity> agentLongMemoryEntityList) {
+    List<Integer> productIdList = agentLongMemoryEntityList.stream()
+        .map(AgentLongMemoryEntity::getProductId)
+        .distinct()
+        .toList();
+    Map<Integer, String> productIdMap = productIdList.isEmpty() ? Map.of()
+        : productRepository.findAllByIdIn(productIdList).stream()
+            .filter(product -> product.getProductName() != null)
+            .collect(Collectors.toMap(ProductEntity::getId, ProductEntity::getProductName));
+    return agentLongMemoryEntityList.map(agentLongMemoryEntity -> new AgentLongMemoryResponse(
+        agentLongMemoryEntity.getId(),
+        agentLongMemoryEntity.getProductId(),
+        productIdMap.get(agentLongMemoryEntity.getProductId()),
+        agentLongMemoryEntity.getMemoryKey(),
+        agentLongMemoryEntity.getDescription(),
+        agentLongMemoryEntity.getMemoryValue()));
   }
 
   @Override
@@ -214,5 +306,9 @@ public class AgentLongMemoryServiceImpl implements AgentLongMemoryService {
       var result = agentLongMemoryRepository.deleteAllById(id);
       return ResultTool.success(result);
     }
+  }
+
+  private Page<AgentLongMemoryResponse> emptyAgentLongMemoryPage(Pageable pageable) {
+    return new PageImpl<>(List.of(), pageable, 0);
   }
 }

@@ -543,6 +543,15 @@ public class Auth {
     return productRoleService.getProductRole(header);
   }
 
+  @Operation(summary = "分页获取产品角色列表")
+  @RequestMapping(value = "/productRole/page", method = RequestMethod.GET)
+  public JsonResult<?> getProductRolePage(@RequestHeader("Authorization") String header,
+      @RequestParam("pageNum") @Min(1) int pageNum,
+      @RequestParam("pageSize") @Min(1) int pageSize,
+      @RequestParam(value = "productId", required = false) @Min(1) Integer productId) {
+    return productRoleService.getProductRolePage(header, pageNum, pageSize, productId);
+  }
+
   @Operation(summary = "添加产品角色", description = "仅添加当前用户产品角色")
   @RequestMapping(value = "/productRole", method = RequestMethod.POST)
   public JsonResult<?> postProductRole(@Valid @RequestBody ProductRole productRole,

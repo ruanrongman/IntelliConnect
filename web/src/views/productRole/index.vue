@@ -4,15 +4,15 @@
     <a-alert v-if="statsError" :message="statsError" type="error" show-icon />
     <div class="product-content">
       <div class="action-bar">
-        <product />
+        <product @created="table?.refresh()" />
         <ProductFilter
           id="role-product-filter"
           search-by-id
           omit-label
-          @change="selectedProductId = $event"
+          @change="table?.filterByProduct($event)"
         />
       </div>
-      <Mytable :product-id="selectedProductId" />
+      <Mytable ref="table" />
     </div>
   </div>
 </template>
@@ -26,7 +26,7 @@ import { getXiaoZhiManagerStats } from '@/api/xiaoZhi'
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
 
 const homeData = reactive({ num: 0, connected: 0, disconnected: 0 })
-const selectedProductId = ref(undefined)
+const table = ref(null)
 const statsError = ref('')
 let statsPoll
 let pending = false

@@ -744,6 +744,15 @@ public class Tool {
     return agentLongMemoryService.getLongMemory(header);
   }
 
+  @Operation(summary = "分页获取长期记忆列表")
+  @RequestMapping(value = "/longMemory/page", method = RequestMethod.GET)
+  public JsonResult<?> getLongMemoryPage(@RequestHeader("Authorization") String header,
+      @RequestParam("pageNum") @Min(1) int pageNum,
+      @RequestParam("pageSize") @Min(1) int pageSize,
+      @RequestParam(value = "productId", required = false) @Min(1) Integer productId) {
+    return agentLongMemoryService.getLongMemoryPage(header, pageNum, pageSize, productId);
+  }
+
   @Operation(summary = "提交/修改长期记忆详情", description = "提交/修改长期记忆")
   @RequestMapping(value = "/longMemory", method = RequestMethod.POST)
   public JsonResult<?> postLongMemory(

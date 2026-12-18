@@ -3,7 +3,7 @@
     <a-alert v-if="loadError" :message="loadError" type="error" show-icon />
     <a-table       
       :columns="columns"       
-      :data-source="filteredRecords"
+      :data-source="dataSource"
       :pagination="pagination"
       :loading="loading"
       row-key="id"
@@ -313,10 +313,11 @@
     
     
 <script setup>      
-import { ref, onMounted, onUnmounted, computed, reactive, watch } from 'vue';
+import { ref, computed } from 'vue';
 import { message } from 'ant-design-vue'      
 import { confirmDeletion } from '@/utils/confirmDeletion'
-import { getProductRole, deleteProductRole, putProductRole } from '@/api/productRole';      
+import { getProductRolePage, deleteProductRole, putProductRole } from '@/api/productRole';
+import { useProductTablePage } from '@/hooks/useProductTablePage'
 import { getProductVoiceDiy, postProductVoiceDiy, deleteProductVoiceDiy } from '@/api/productVoiceDiy';      
 import { useRouter } from 'vue-router'      
 import { DeleteOutlined, EditOutlined, SaveOutlined, SoundOutlined, ReloadOutlined, ClockCircleOutlined, RocketOutlined } from '@ant-design/icons-vue'      
@@ -423,30 +424,17 @@ const formRules = {
   ]  
 }  
     
-const pagination = reactive({ current: 1, pageSize: 5 })
-const dataSource = ref([])
-const loading = ref(false)
-const loadError = ref('')
-const props = defineProps({ productId: Number })
-const filteredRecords = computed(() =>
-  props.productId == null
-    ? dataSource.value
-    : dataSource.value.filter((record) => record.productId === props.productId),
-)
+const {
+  records: dataSource,
+  pagination,
+  loading,
+  loadError,
+  changePage,
+  filterByProduct,
+  refresh: fetchProductRole,
+} = useProductTablePage(getProductRolePage, 5)
 
-watch(() => props.productId, () => {
-  pagination.current = 1
-})
-
-watch(() => filteredRecords.value.length, (total) => {
-  const lastPage = Math.max(1, Math.ceil(total / pagination.pageSize))
-  pagination.current = Math.min(pagination.current, lastPage)
-})
-
-function changePage({ current, pageSize }) {
-  pagination.current = pagination.pageSize === pageSize ? current : 1
-  pagination.pageSize = pageSize
-}
+defineExpose({ refresh: fetchProductRole, filterByProduct })
 
 const columns = [      
   {      
@@ -505,46 +493,6 @@ const columns = [
 ];      
     
     
-let intervalId
-let requestSequence = 0
-let requestPending = false
-
-onMounted(() => {
-  fetchProductRole()
-  intervalId = setInterval(() => {
-    if (!requestPending) fetchProductRole(false)
-  }, 1000)
-})
-
-onUnmounted(() => {
-  clearInterval(intervalId)
-  requestSequence += 1
-})
-
-async function fetchProductRole(showLoading = true) {
-  const requestId = ++requestSequence
-  requestPending = true
-  if (showLoading) loading.value = true
-  try {
-    const { data: result } = await getProductRole()
-    if (requestId !== requestSequence) return
-    if (result.errorCode !== 200) {
-      throw new Error(result.errorMsg || '获取产品角色失败')
-    }
-    dataSource.value = result.data
-    loadError.value = ''
-  } catch (error) {
-    if (requestId === requestSequence && showLoading) {
-      loadError.value = error.message || '获取产品角色失败'
-    }
-  } finally {
-    if (requestId === requestSequence) {
-      requestPending = false
-      loading.value = false
-    }
-  }
-}
-
 // 处理编辑按钮点击  
 const handleEdit = async (record) => {  
   try {  

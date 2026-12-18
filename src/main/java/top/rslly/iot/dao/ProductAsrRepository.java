@@ -34,6 +34,8 @@ public interface ProductAsrRepository extends JpaRepository<ProductAsrEntity, Lo
 
   List<ProductAsrEntity> findAllByProductId(int productId);
 
+  Page<ProductAsrEntity> findAllByProductId(int productId, Pageable pageable);
+
   Page<ProductAsrEntity> findAllByProductIdIn(List<Integer> productIds, Pageable pageable);
 
   @Transactional

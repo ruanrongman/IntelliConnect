@@ -32,6 +32,8 @@ public interface ProductSkillsRepository extends JpaRepository<ProductSkillsEnti
 
   List<ProductSkillsEntity> findAllByProductId(int productId);
 
+  Page<ProductSkillsEntity> findAllByProductId(int productId, Pageable pageable);
+
   Page<ProductSkillsEntity> findAllByProductIdIn(List<Integer> productIds, Pageable pageable);
 
   List<ProductSkillsEntity> findAllByProductIdAndName(int productId, String name);

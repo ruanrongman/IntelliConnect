@@ -35,6 +35,8 @@ public interface ProductRouterSetRepository extends JpaRepository<ProductRouterS
 
   List<ProductRouterSetEntity> findAllByProductId(int productId);
 
+  Page<ProductRouterSetEntity> findAllByProductId(int productId, Pageable pageable);
+
   Page<ProductRouterSetEntity> findAllByProductIdIn(List<Integer> productIds, Pageable pageable);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
