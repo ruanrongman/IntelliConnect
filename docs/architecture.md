@@ -118,6 +118,29 @@ IntelliConnect 是一个基于 Agent 智能体设计的物联网平台内核，�
                         └────────────────┘
 ```
 
+## 多实例集群部署注意事项与演进备忘
+
+当业务从单机横向扩容为多实例集群时，以下进程内优化机制需要重点关注：
+
+### 1. 热点元数据本地缓存（`ShortTtlCache`）与知识图谱索引缓存
+- **当前设计原因**：每轮 AI 对话需高频读取产品、角色、路由、技能、禁用工具、LLM 模型、MCP 服务、用户配置等元数据（单轮 10+ 次查询），且数据体量小、读多写少。采用 JVM 进程内短 TTL 缓存（默认 `ai.metadata-cache.ttl-ms: 30000`，知识图谱索引缓存 `ai.knowledge_graphic.query.index-cache-ttl-ms: 60000`）可获得纳秒级读取性能，避免每轮对话产生大量 Redis 网络往返与序列化开销。
+- **单机 vs 集群差异**：
+  - 单实例：写接口会主动清除本机缓存，修改后立即生效（直接手改数据库除外）。
+  - 多实例：A 节点修改配置后，B/C 节点不会自动感知，需等待 TTL 过期（默认最多 30s / 60s）才同步。
+- **临时关闭方式**：若多实例下不能接受数十秒的配置延迟，可将 `ai.metadata-cache.ttl-ms` 设为 `0` 关闭本地缓存。
+- **未来集群演进方案（推荐）**：不要直接将热点元数据全量迁回 Redis 读取，而是采用 **L1 本地缓存 + Redis Pub/Sub 失效广播**——读请求仍走本地 `ShortTtlCache` 保持零网络开销，写操作落库后向 Redis 频道广播失效事件（如 `productId` / 缓存域），各节点订阅后立即淘汰对应本地缓存条目。
+
+### 2. 数据库连接池总量控制
+- 单实例默认 `spring.datasource.druid.max-active: 80`（支持环境变量 `DB_POOL_MAX_ACTIVE` 覆盖）。
+- 多实例共享同一 MySQL 时，需确保 `实例数 × max-active < MySQL max_connections`（MySQL 默认通常为 151），按需调大数据库 `max_connections` 或调低单实例 `DB_POOL_MAX_ACTIVE`。
+
+### 3. 异步微批落库与优雅停机
+- 对话历史（`HistoryMessageEntityServiceImpl`）与 Token 用量（`LlmTurnUsageService`）默认启用 `AsyncBatchWriter` 异步批量写入（每 100ms 或满 100 条刷盘），依赖 Spring `@PreDestroy` 在停机时刷尽残余队列。
+- 集群滚动发布/缩容时务必发送 `SIGTERM` 等待优雅停机，避免直接 `kill -9` 导致最近 ≤ 100ms 队列数据丢失；如需强同步落库，可配置 `ai.history.async-persist: false` 与 `ai.usage.async-persist: false`。
+
+### 4. 上游模型服务商的账号级限流
+- 阿里云百炼（DashScope）等上游 API 的 RPM/TPM 限流按**主账号维度合并计算**，多实例横向扩容会成倍放大对同一上游的并发请求（尤其是 TTS 等静态 RPM 限流模型）。集群扩容前需同步评估上游配额、吞吐预留或客户端速率限制。
+
 ## 技术栈
 
 - **后端框架**: Spring Boot 3.5.7 + Spring Security

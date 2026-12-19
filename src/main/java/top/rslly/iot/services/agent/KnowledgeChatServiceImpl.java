@@ -27,6 +27,7 @@ import dev.langchain4j.store.embedding.EmbeddingStore;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
@@ -37,6 +38,7 @@ import top.rslly.iot.models.KnowledgeChatEntity;
 import top.rslly.iot.models.WxUserEntity;
 import top.rslly.iot.param.request.KnowledgeChatDescription;
 import top.rslly.iot.utility.JwtTokenUtil;
+import top.rslly.iot.utility.ShortTtlCache;
 import top.rslly.iot.utility.ai.rag.RagUtility;
 import top.rslly.iot.utility.result.JsonResult;
 import top.rslly.iot.utility.result.ResultCode;
@@ -75,6 +77,11 @@ public class KnowledgeChatServiceImpl implements KnowledgeChatService {
   @Qualifier("taskExecutor")
   private TaskExecutor taskExecutor;
 
+  @Value("${ai.metadata-cache.ttl-ms:30000}")
+  private long metadataCacheTtlMs;
+  private final ShortTtlCache<Integer, List<KnowledgeChatEntity>> searchableKnowledgeCache =
+      new ShortTtlCache<>(1024);
+
   @Override
   public List<KnowledgeChatEntity> findAllById(int id) {
     return knowledgeChatRepository.findAllById(id);
@@ -82,12 +89,18 @@ public class KnowledgeChatServiceImpl implements KnowledgeChatService {
 
   @Override
   public List<KnowledgeChatEntity> findSearchableKnowledgeByProductId(int productId) {
-    return knowledgeChatRepository.findAllByProductIdAndStatusOrderByIdAsc(productId,
-        SEARCHABLE_STATUS);
+    List<KnowledgeChatEntity> cached =
+        searchableKnowledgeCache.getOrLoad(productId, metadataCacheTtlMs,
+            () -> List.copyOf(knowledgeChatRepository.findAllByProductIdAndStatusOrderByIdAsc(
+                productId, SEARCHABLE_STATUS)));
+    return new ArrayList<>(cached);
   }
 
   @Override
   public boolean hasSearchableKnowledge(int productId) {
+    if (metadataCacheTtlMs > 0L) {
+      return !findSearchableKnowledgeByProductId(productId).isEmpty();
+    }
     return knowledgeChatRepository.existsByProductIdAndStatus(productId, SEARCHABLE_STATUS);
   }
 
@@ -222,11 +235,13 @@ public class KnowledgeChatServiceImpl implements KnowledgeChatService {
           knowledgeChatEntity.setStatus("success");
           knowledgeChatEntity.setId(result.getId());
           knowledgeChatRepository.save(knowledgeChatEntity);
+          searchableKnowledgeCache.invalidate(productId);
         } catch (Exception e) {
           log.error("knowledge chat ingest error: {}", e.getMessage());
           knowledgeChatEntity.setStatus("error");
           knowledgeChatEntity.setId(result.getId());
           knowledgeChatRepository.save(knowledgeChatEntity);
+          searchableKnowledgeCache.invalidate(productId);
         } finally {
           // 删除临时文件
           if (tempFile.exists()) {
@@ -257,7 +272,9 @@ public class KnowledgeChatServiceImpl implements KnowledgeChatService {
     }
     KnowledgeChatEntity knowledgeChatEntity = knowledgeChatEntities.get(0);
     knowledgeChatEntity.setDescription(knowledgeChatDescription.getDescription().trim());
-    return ResultTool.success(knowledgeChatRepository.save(knowledgeChatEntity));
+    KnowledgeChatEntity saved = knowledgeChatRepository.save(knowledgeChatEntity);
+    searchableKnowledgeCache.invalidate(knowledgeChatEntity.getProductId());
+    return ResultTool.success(saved);
   }
 
   @Override
@@ -271,6 +288,7 @@ public class KnowledgeChatServiceImpl implements KnowledgeChatService {
       List<KnowledgeChatEntity> result =
           knowledgeChatRepository.deleteAllByProductIdAndFilename(productId, fileName);
       if (!result.isEmpty()) {
+        searchableKnowledgeCache.invalidate(productId);
         if (!result.get(0).getStatus().equals("error")) {
           RagUtility.deleteAllByProductIdAndFilename(knowledgeChatEmbeddingStore,
               String.valueOf(productId), fileName);

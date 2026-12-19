@@ -20,6 +20,7 @@
 package top.rslly.iot.services.agent;
 
 import org.springframework.beans.BeanUtils;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import top.rslly.iot.dao.*;
@@ -28,6 +29,7 @@ import top.rslly.iot.models.ProductEntity;
 import top.rslly.iot.models.WxUserEntity;
 import top.rslly.iot.param.request.McpServerParam;
 import top.rslly.iot.utility.JwtTokenUtil;
+import top.rslly.iot.utility.ShortTtlCache;
 import top.rslly.iot.utility.result.JsonResult;
 import top.rslly.iot.utility.result.ResultCode;
 import top.rslly.iot.utility.result.ResultTool;
@@ -51,6 +53,11 @@ public class McpServerServiceImpl implements McpServerService {
   @Resource
   private UserRepository userRepository;
 
+  @Value("${ai.metadata-cache.ttl-ms:30000}")
+  private long metadataCacheTtlMs;
+  private final ShortTtlCache<Integer, List<McpServerEntity>> mcpServerCache =
+      new ShortTtlCache<>(1024);
+
   @Override
   public List<McpServerEntity> findALLById(int id) {
     return mcpServerRepository.findALLById(id);
@@ -58,7 +65,9 @@ public class McpServerServiceImpl implements McpServerService {
 
   @Override
   public List<McpServerEntity> findAllByProductId(int productId) {
-    return mcpServerRepository.findAllByProductId(productId);
+    List<McpServerEntity> cached = mcpServerCache.getOrLoad(productId, metadataCacheTtlMs,
+        () -> List.copyOf(mcpServerRepository.findAllByProductId(productId)));
+    return new ArrayList<>(cached);
   }
 
   @Override
@@ -127,6 +136,7 @@ public class McpServerServiceImpl implements McpServerService {
       return ResultTool.fail(ResultCode.COMMON_FAIL);
     else {
       McpServerEntity mcpServerEntity1 = mcpServerRepository.save(mcpServerEntity);
+      mcpServerCache.invalidate(mcpServerParam.getProductId());
       return ResultTool.success(mcpServerEntity1);
     }
   }
@@ -139,6 +149,7 @@ public class McpServerServiceImpl implements McpServerService {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     else {
       List<McpServerEntity> mcpServerEntityList = mcpServerRepository.deleteById(id);
+      mcpServerCache.invalidate(result.get(0).getProductId());
       return ResultTool.success(mcpServerEntityList);
     }
   }

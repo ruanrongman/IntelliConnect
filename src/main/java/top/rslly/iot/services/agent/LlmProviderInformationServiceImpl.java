@@ -19,6 +19,7 @@
  */
 package top.rslly.iot.services.agent;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import top.rslly.iot.dao.LlmProviderInformationRepository;
@@ -27,6 +28,7 @@ import top.rslly.iot.models.LlmProviderInformationEntity;
 import top.rslly.iot.models.ProductLlmModelEntity;
 import top.rslly.iot.param.request.LlmProviderInformation;
 import top.rslly.iot.utility.JwtTokenUtil;
+import top.rslly.iot.utility.ShortTtlCache;
 import top.rslly.iot.utility.ai.llm.DeepSeek;
 import top.rslly.iot.utility.result.JsonResult;
 import top.rslly.iot.utility.result.ResultCode;
@@ -34,6 +36,7 @@ import top.rslly.iot.utility.result.ResultTool;
 
 import jakarta.annotation.Resource;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -44,9 +47,16 @@ public class LlmProviderInformationServiceImpl implements LlmProviderInformation
   @Resource
   private ProductLlmModelRepository productLlmModelRepository;
 
+  @Value("${ai.metadata-cache.ttl-ms:30000}")
+  private long metadataCacheTtlMs;
+  private final ShortTtlCache<Integer, List<LlmProviderInformationEntity>> providerCache =
+      new ShortTtlCache<>(512);
+
   @Override
   public List<LlmProviderInformationEntity> findAllById(int id) {
-    return llmProviderInformationRepository.findAllById(id);
+    List<LlmProviderInformationEntity> cached = providerCache.getOrLoad(id, metadataCacheTtlMs,
+        () -> List.copyOf(llmProviderInformationRepository.findAllById(id)));
+    return new ArrayList<>(cached);
   }
 
   @Override
@@ -160,11 +170,13 @@ public class LlmProviderInformationServiceImpl implements LlmProviderInformation
         // Save and return the updated entity
         LlmProviderInformationEntity savedEntity =
             llmProviderInformationRepository.save(existingEntity);
+        providerCache.invalidate(savedEntity.getId());
         return ResultTool.success(savedEntity);
       } else {
         // This is a new record - save it
         LlmProviderInformationEntity savedEntity =
             llmProviderInformationRepository.save(incomingEntity);
+        providerCache.invalidate(savedEntity.getId());
         return ResultTool.success(savedEntity);
       }
     } catch (Exception e) {
@@ -189,6 +201,7 @@ public class LlmProviderInformationServiceImpl implements LlmProviderInformation
         // Delete the entity
         List<LlmProviderInformationEntity> result =
             llmProviderInformationRepository.deleteAllById(id);
+        providerCache.invalidate(id);
 
         return ResultTool.success(result);
       }

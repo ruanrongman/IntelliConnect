@@ -14,6 +14,8 @@ logging:
 server:
   tomcat:
     tcp-nodelay: true
+    max-connections: 10000
+    accept-count: 1000
 websocket:
   # Tomcat WebSocket 握手时会按此上限为每个连接预分配文本(char[])与二进制(byte[])缓冲区并常驻整个连接生命周期
   # 单连接常驻堆开销约 = max-text-message-buffer-size * 2 + max-binary-message-buffer-size（默认约 320 KB，避免触发 G1 Humongous 分配）
@@ -41,6 +43,9 @@ spring:
       hibernate:
         connection:
           characterEncoding: utf8mb4
+        jdbc:
+          batch_size: 100
+        order_inserts: true
   influx:
     user: cwl
     # 你的数据库url
@@ -51,7 +56,7 @@ spring:
     retention: autogen     #保存策略
   datasource:
     username: root
-    url: jdbc:mysql://localhost:3306/cwliot1.8?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true
+    url: jdbc:mysql://localhost:3306/cwliot1.8?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true
     driver-class-name: com.mysql.cj.jdbc.Driver
     # 输入你自己的mysql密码,该密码为随机生成
     password: "XzHvhX4CDaN696oQAXdmlcsrqgWbkxRl"
@@ -59,9 +64,9 @@ spring:
     druid:
       # 下面为连接池的补充设置，应用到上面所有数据源中
       # 初始化大小，最小，最大
-      initial-size: 5
-      min-idle: 5
-      max-active: 20
+      initial-size: 10
+      min-idle: 10
+      max-active: ${DB_POOL_MAX_ACTIVE:80}
       # 配置获取连接等待超时的时间
       max-wait: 60000
       # 配置间隔多久才进行一次检测，检测需要关闭的空闲连接，单位是毫秒
@@ -362,6 +367,13 @@ ai:
     # 产品可用 user config 覆盖：knowledge_graph.query.min_score / max_depth / max_neighbors / max_chars
     # 显式查询（/kg/graphic/query、Agent 图谱工具）不受影响
     query:
+      # 自动召回模式：keyword（默认，空图谱短路 + 实体名/记忆关键词快筛，未命中时由 Agentic RAG 兜底）
+      # always（空图谱短路后每轮都算向量）/ off（关闭自动前置注入，纯靠 Agentic RAG 按需查询）
+      mode: keyword
+      # 产品图谱实体索引与查询限额的本地缓存 TTL（毫秒），图谱增删改会主动失效
+      index-cache-ttl-ms: 60000
+      # keyword 模式下触发前置向量召回的记忆/图谱线索词（逗号分隔，命中产品已有实体名也会触发）
+      trigger-keywords: 知识图谱,图谱,记得,还记得,之前说,上次,回忆,档案,资料,喜欢什么,忌口,过敏,关系,knowledge graph,remember
       # Chroma 分数 = (1 + 余弦) / 2；bge-small-zh 下闲聊最高约 0.77、相关问题从 0.79 起。换 embedding 模型需重新标定
       min-score: 0.78
       # 从命中节点向外扩展的跳数，0 表示只要命中节点
@@ -372,6 +384,10 @@ ai:
       max-chars: 1500
   branch-prediction:
     enabled: true
+  metadata-cache:
+    ttl-ms: 30000
+  history:
+    async-persist: true
   mcp:
     agent-mode: function
     agent-function-timeout-seconds: 660

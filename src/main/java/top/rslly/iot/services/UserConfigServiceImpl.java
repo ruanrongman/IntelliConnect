@@ -21,6 +21,7 @@ package top.rslly.iot.services;
 
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import top.rslly.iot.dao.UserConfigRepository;
@@ -29,6 +30,7 @@ import top.rslly.iot.dao.WxUserRepository;
 import top.rslly.iot.models.UserConfigEntity;
 import top.rslly.iot.param.request.UserConfig;
 import top.rslly.iot.utility.JwtTokenUtil;
+import top.rslly.iot.utility.ShortTtlCache;
 import top.rslly.iot.utility.result.JsonResult;
 import top.rslly.iot.utility.result.ResultCode;
 import top.rslly.iot.utility.result.ResultTool;
@@ -44,6 +46,10 @@ public class UserConfigServiceImpl implements UserConfigService {
   private UserRepository userRepository;
   @Resource
   private WxUserRepository wxUserRepository;
+
+  @Value("${ai.metadata-cache.ttl-ms:30000}")
+  private long metadataCacheTtlMs;
+  private final ShortTtlCache<String, String> configValueCache = new ShortTtlCache<>(2048);
 
   @Override
   @Transactional(rollbackFor = Exception.class)
@@ -82,6 +88,7 @@ public class UserConfigServiceImpl implements UserConfigService {
           .build();
       userConfigRepository.save(entity);
     }
+    configValueCache.invalidate(buildConfigCacheKey(userConfig.productId, userConfig.name));
     return ResultTool.success();
   }
 
@@ -94,6 +101,7 @@ public class UserConfigServiceImpl implements UserConfigService {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
     userConfigRepository.deleteAll(entities);
+    configValueCache.invalidate(buildConfigCacheKey(userConfig.productId, userConfig.name));
     return ResultTool.success();
   }
 
@@ -101,6 +109,8 @@ public class UserConfigServiceImpl implements UserConfigService {
   @Transactional(rollbackFor = Exception.class)
   public JsonResult<?> deleteAllByProductId(int productId) {
     userConfigRepository.deleteAllByProductId(productId);
+    String prefix = productId + ":";
+    configValueCache.invalidateIf(key -> key.startsWith(prefix));
     return ResultTool.success();
   }
 
@@ -123,9 +133,20 @@ public class UserConfigServiceImpl implements UserConfigService {
   }
 
   public String getConfigValue(int productId, String name) {
-    UserConfigEntity entity = userConfigRepository.getTopByProductIdAndName(productId, name);
-    if (entity == null || entity.getValue() == null)
+    if (name == null) {
       return "";
-    return entity.getValue();
+    }
+    return configValueCache.getOrLoad(buildConfigCacheKey(productId, name), metadataCacheTtlMs,
+        () -> {
+          UserConfigEntity entity = userConfigRepository.getTopByProductIdAndName(productId, name);
+          if (entity == null || entity.getValue() == null) {
+            return "";
+          }
+          return entity.getValue();
+        });
+  }
+
+  private String buildConfigCacheKey(int productId, String name) {
+    return productId + ":" + name;
   }
 }

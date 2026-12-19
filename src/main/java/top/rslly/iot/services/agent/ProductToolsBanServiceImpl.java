@@ -19,11 +19,13 @@
  */
 package top.rslly.iot.services.agent;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import top.rslly.iot.dao.ProductToolsBanRepository;
 import top.rslly.iot.models.ProductToolsBanEntity;
 import top.rslly.iot.param.request.ProductToolsBan;
+import top.rslly.iot.utility.ShortTtlCache;
 import top.rslly.iot.utility.result.JsonResult;
 import top.rslly.iot.utility.result.ResultCode;
 import top.rslly.iot.utility.result.ResultTool;
@@ -38,16 +40,21 @@ public class ProductToolsBanServiceImpl implements ProductToolsBanService {
   @Resource
   private ProductToolsBanRepository productToolsBanRepository;
 
+  @Value("${ai.metadata-cache.ttl-ms:30000}")
+  private long metadataCacheTtlMs;
+  private final ShortTtlCache<Integer, List<String>> banListCache = new ShortTtlCache<>(1024);
+
   @Override
   public List<String> getProductToolsBanList(int productId) {
-    List<String> result = new ArrayList<>();
-    var productToolsBanEntityList = productToolsBanRepository.findAllByProductId(productId);
-    if (productToolsBanEntityList.isEmpty())
-      return result;
-    for (var s : productToolsBanEntityList) {
-      result.add(s.getToolsName());
-    }
-    return result;
+    List<String> cached = banListCache.getOrLoad(productId, metadataCacheTtlMs, () -> {
+      List<String> result = new ArrayList<>();
+      var productToolsBanEntityList = productToolsBanRepository.findAllByProductId(productId);
+      for (var s : productToolsBanEntityList) {
+        result.add(s.getToolsName());
+      }
+      return List.copyOf(result);
+    });
+    return new ArrayList<>(cached);
   }
 
   @Override
@@ -91,6 +98,7 @@ public class ProductToolsBanServiceImpl implements ProductToolsBanService {
       productToolsBanEntityList.add(entity);
     }
     var result = productToolsBanRepository.saveAll(productToolsBanEntityList);
+    banListCache.invalidate(productToolsBan.getProductId());
     return ResultTool.success(result);
   }
 
@@ -111,6 +119,7 @@ public class ProductToolsBanServiceImpl implements ProductToolsBanService {
     entity.setProductId(productId);
     entity.setToolsName(toolName);
     productToolsBanRepository.save(entity);
+    banListCache.invalidate(productId);
     return ResultTool.success();
   }
 
@@ -122,6 +131,7 @@ public class ProductToolsBanServiceImpl implements ProductToolsBanService {
     for (var s : productToolsBanEntityList) {
       if (s.getToolsName().equals(toolName)) {
         productToolsBanRepository.delete(s);
+        banListCache.invalidate(productId);
         return ResultTool.success();
       }
     }
@@ -135,6 +145,7 @@ public class ProductToolsBanServiceImpl implements ProductToolsBanService {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
     var result = productToolsBanRepository.deleteAllByProductId(productId);
+    banListCache.invalidate(productId);
     return ResultTool.success(result);
   }
 }

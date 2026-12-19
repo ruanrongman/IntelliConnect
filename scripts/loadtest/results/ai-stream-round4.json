@@ -1,0 +1,185 @@
+{
+  "startedAt": "2026-12-17T15:07:37.274Z",
+  "config": {
+    "baseUrl": "http://127.0.0.1:8080",
+    "productId": 1,
+    "stages": [
+      50,
+      100,
+      200,
+      500,
+      1000,
+      2000,
+      5000
+    ],
+    "durationSec": 20,
+    "timeoutMs": 30000,
+    "maxErrorRate": 0.05,
+    "maxP95E2eMs": 10000,
+    "maxP95TtftMs": 5000,
+    "chatMode": "vu"
+  },
+  "stages": [
+    {
+      "concurrency": 50,
+      "elapsedSec": 21.1,
+      "totalRequests": 963,
+      "successRequests": 963,
+      "failedRequests": 0,
+      "errorRate": 0,
+      "rps": 45.64,
+      "totalRps": 45.64,
+      "chunksPerSec": 547.7,
+      "ttftMs": {
+        "count": 963,
+        "min": 128.6,
+        "avg": 666.9,
+        "p50": 653.5,
+        "p90": 1008.9,
+        "p95": 1119.8,
+        "p99": 1316.9,
+        "max": 1537.5
+      },
+      "e2eMs": {
+        "count": 963,
+        "min": 485.5,
+        "avg": 1064,
+        "p50": 1038.2,
+        "p90": 1407,
+        "p95": 1514.8,
+        "p99": 1697,
+        "max": 1891.9
+      },
+      "errorBreakdown": {},
+      "mockLlmDelta": {
+        "requests": 1232,
+        "peakActive": 50,
+        "aborted": 0
+      }
+    },
+    {
+      "concurrency": 100,
+      "elapsedSec": 22.02,
+      "totalRequests": 1289,
+      "successRequests": 1289,
+      "failedRequests": 0,
+      "errorRate": 0,
+      "rps": 58.54,
+      "totalRps": 58.54,
+      "chunksPerSec": 702.44,
+      "ttftMs": {
+        "count": 1289,
+        "min": 368.2,
+        "avg": 1227,
+        "p50": 1104,
+        "p90": 1985.7,
+        "p95": 2266.7,
+        "p99": 3117.9,
+        "max": 3582.2
+      },
+      "e2eMs": {
+        "count": 1289,
+        "min": 714.5,
+        "avg": 1609.5,
+        "p50": 1490.5,
+        "p90": 2356.7,
+        "p95": 2698.4,
+        "p99": 3485.1,
+        "max": 3933.7
+      },
+      "errorBreakdown": {},
+      "mockLlmDelta": {
+        "requests": 1613,
+        "peakActive": 63,
+        "aborted": 0
+      }
+    },
+    {
+      "concurrency": 200,
+      "elapsedSec": 23.06,
+      "totalRequests": 1683,
+      "successRequests": 1681,
+      "failedRequests": 2,
+      "errorRate": 0.0012,
+      "rps": 72.91,
+      "totalRps": 72.99,
+      "chunksPerSec": 874.87,
+      "ttftMs": {
+        "count": 1681,
+        "min": 417.6,
+        "avg": 2147.8,
+        "p50": 1906.1,
+        "p90": 3858.5,
+        "p95": 4344.2,
+        "p99": 4887.7,
+        "max": 6001.5
+      },
+      "e2eMs": {
+        "count": 1681,
+        "min": 829.4,
+        "avg": 2533.1,
+        "p50": 2269.9,
+        "p90": 4246.5,
+        "p95": 4931.2,
+        "p99": 5482.4,
+        "max": 6335.5
+      },
+      "errorBreakdown": {
+        "NET_ECONNRESET": 2
+      },
+      "mockLlmDelta": {
+        "requests": 2062,
+        "peakActive": 76,
+        "aborted": 0
+      }
+    },
+    {
+      "concurrency": 500,
+      "elapsedSec": 47.75,
+      "totalRequests": 1974,
+      "successRequests": 1971,
+      "failedRequests": 3,
+      "errorRate": 0.0015,
+      "rps": 41.28,
+      "totalRps": 41.34,
+      "chunksPerSec": 495.38,
+      "ttftMs": {
+        "count": 1971,
+        "min": 1449.6,
+        "avg": 4850.6,
+        "p50": 3942.7,
+        "p90": 8650.7,
+        "p95": 9361.7,
+        "p99": 10412.8,
+        "max": 12056.5
+      },
+      "e2eMs": {
+        "count": 1971,
+        "min": 1973.9,
+        "avg": 5497.5,
+        "p50": 4600.7,
+        "p90": 9432.8,
+        "p95": 10261.1,
+        "p99": 11341.7,
+        "max": 12743.8
+      },
+      "errorBreakdown": {
+        "NET_ECONNRESET": 1,
+        "NET_HPE_INVALID_HEADER_TOKEN": 1,
+        "TIMEOUT": 1
+      },
+      "mockLlmDelta": {
+        "requests": 2197,
+        "peakActive": 86,
+        "aborted": 0
+      }
+    }
+  ],
+  "stoppedEarly": true,
+  "bottleneckStage": 500,
+  "bottleneckReasons": [
+    "E2E P95 延迟达到 10261.1ms（超过阈值 10000ms）",
+    "TTFT P95 首字延迟达到 9361.7ms（超过阈值 5000ms）"
+  ],
+  "finishedAt": "2026-12-17T15:09:40.248Z"
+}

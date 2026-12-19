@@ -1,0 +1,273 @@
+{
+  "startedAt": "2026-12-18T09:16:34.507Z",
+  "config": {
+    "baseUrl": "http://127.0.0.1:8080",
+    "productId": 1,
+    "stages": [
+      1,
+      5,
+      10
+    ],
+    "durationSec": 15,
+    "timeoutMs": 60000,
+    "maxErrorRate": 0.05,
+    "maxP95E2eMs": 45000,
+    "maxP95TtftMs": 15000,
+    "chatMode": "vu"
+  },
+  "stages": [
+    {
+      "concurrency": 1,
+      "elapsedSec": 17.25,
+      "totalRequests": 7,
+      "successRequests": 7,
+      "failedRequests": 0,
+      "errorRate": 0,
+      "rps": 0.41,
+      "totalRps": 0.41,
+      "chunksPerSec": 6.49,
+      "firstByteMs": {
+        "count": 7,
+        "min": 22.1,
+        "avg": 121.5,
+        "p50": 23.8,
+        "p90": 684,
+        "p95": 684,
+        "p99": 684,
+        "max": 684
+      },
+      "ttftMs": {
+        "count": 7,
+        "min": 869.4,
+        "avg": 2015,
+        "p50": 1457.4,
+        "p90": 5419.5,
+        "p95": 5419.5,
+        "p99": 5419.5,
+        "max": 5419.5
+      },
+      "ttfsMs": {
+        "count": 7,
+        "min": 1043.6,
+        "avg": 2263.6,
+        "p50": 1908.7,
+        "p90": 5534.2,
+        "p95": 5534.2,
+        "p99": 5534.2,
+        "max": 5534.2
+      },
+      "e2eMs": {
+        "count": 7,
+        "min": 1187.8,
+        "avg": 2461.9,
+        "p50": 1926.6,
+        "p90": 5916.2,
+        "p95": 5916.2,
+        "p99": 5916.2,
+        "max": 5916.2
+      },
+      "llmLatencyMs": {
+        "count": 7,
+        "min": 1112,
+        "avg": 2051.7,
+        "p50": 1809,
+        "p90": 3595,
+        "p95": 3595,
+        "p99": 3595,
+        "max": 3595
+      },
+      "backendOverheadMs": {
+        "count": 7,
+        "min": 72.8,
+        "avg": 410.2,
+        "p50": 89.6,
+        "p90": 2321.2,
+        "p95": 2321.2,
+        "p99": 2321.2,
+        "max": 2321.2
+      },
+      "avgCharsPerSec": 174.39,
+      "avgTokensPerSec": 116.02,
+      "usageSummary": {
+        "samples": 7,
+        "avgPromptTokens": 2248.3,
+        "avgCachedTokens": 1563.4,
+        "avgCompletionTokens": 49.6,
+        "avgReasoningTokens": 0,
+        "cacheHitRate": 0.6954
+      },
+      "errorBreakdown": {},
+      "mockLlmDelta": null
+    },
+    {
+      "concurrency": 5,
+      "elapsedSec": 16.78,
+      "totalRequests": 46,
+      "successRequests": 46,
+      "failedRequests": 0,
+      "errorRate": 0,
+      "rps": 2.74,
+      "totalRps": 2.74,
+      "chunksPerSec": 42.9,
+      "firstByteMs": {
+        "count": 46,
+        "min": 17,
+        "avg": 26.5,
+        "p50": 23.7,
+        "p90": 36,
+        "p95": 39.5,
+        "p99": 49,
+        "max": 49
+      },
+      "ttftMs": {
+        "count": 46,
+        "min": 872.6,
+        "avg": 1426.8,
+        "p50": 1317.6,
+        "p90": 2084.5,
+        "p95": 2374.1,
+        "p99": 2998.9,
+        "max": 2998.9
+      },
+      "ttfsMs": {
+        "count": 46,
+        "min": 917.7,
+        "avg": 1565.4,
+        "p50": 1436.5,
+        "p90": 2202,
+        "p95": 2702.7,
+        "p99": 3205.1,
+        "max": 3205.1
+      },
+      "e2eMs": {
+        "count": 46,
+        "min": 1181.5,
+        "avg": 1782.5,
+        "p50": 1676,
+        "p90": 2518.2,
+        "p95": 2714.2,
+        "p99": 3324.4,
+        "max": 3324.4
+      },
+      "llmLatencyMs": {
+        "count": 46,
+        "min": 1120,
+        "avg": 1699,
+        "p50": 1591,
+        "p90": 2460,
+        "p95": 2631,
+        "p99": 3265,
+        "max": 3265
+      },
+      "backendOverheadMs": {
+        "count": 46,
+        "min": 52.5,
+        "avg": 83.6,
+        "p50": 69.4,
+        "p90": 183,
+        "p95": 189.3,
+        "p99": 199.3,
+        "max": 199.3
+      },
+      "avgCharsPerSec": 253.72,
+      "avgTokensPerSec": 162.5,
+      "usageSummary": {
+        "samples": 46,
+        "avgPromptTokens": 2308.1,
+        "avgCachedTokens": 1890.8,
+        "avgCompletionTokens": 47.3,
+        "avgReasoningTokens": 0,
+        "cacheHitRate": 0.8192
+      },
+      "errorBreakdown": {},
+      "mockLlmDelta": null
+    },
+    {
+      "concurrency": 10,
+      "elapsedSec": 16.93,
+      "totalRequests": 91,
+      "successRequests": 91,
+      "failedRequests": 0,
+      "errorRate": 0,
+      "rps": 5.37,
+      "totalRps": 5.37,
+      "chunksPerSec": 76.02,
+      "firstByteMs": {
+        "count": 91,
+        "min": 15.5,
+        "avg": 34.6,
+        "p50": 27.6,
+        "p90": 53.5,
+        "p95": 64.7,
+        "p99": 80.6,
+        "max": 80.6
+      },
+      "ttftMs": {
+        "count": 91,
+        "min": 849.7,
+        "avg": 1396.9,
+        "p50": 1337.9,
+        "p90": 1843,
+        "p95": 2038.1,
+        "p99": 2197,
+        "max": 2197
+      },
+      "ttfsMs": {
+        "count": 91,
+        "min": 907.5,
+        "avg": 1478.3,
+        "p50": 1424.6,
+        "p90": 1924,
+        "p95": 2118,
+        "p99": 2364,
+        "max": 2364
+      },
+      "e2eMs": {
+        "count": 91,
+        "min": 1130.1,
+        "avg": 1784.7,
+        "p50": 1713.5,
+        "p90": 2289.7,
+        "p95": 2413.1,
+        "p99": 3111.1,
+        "max": 3111.1
+      },
+      "llmLatencyMs": {
+        "count": 91,
+        "min": 1070,
+        "avg": 1690.7,
+        "p50": 1613,
+        "p90": 2146,
+        "p95": 2280,
+        "p99": 2872,
+        "max": 2872
+      },
+      "backendOverheadMs": {
+        "count": 91,
+        "min": 43,
+        "avg": 94,
+        "p50": 72.5,
+        "p90": 218.5,
+        "p95": 233.4,
+        "p99": 250.3,
+        "max": 250.3
+      },
+      "avgCharsPerSec": 227.89,
+      "avgTokensPerSec": 147.26,
+      "usageSummary": {
+        "samples": 91,
+        "avgPromptTokens": 2288.6,
+        "avgCachedTokens": 1889.1,
+        "avgCompletionTokens": 42.5,
+        "avgReasoningTokens": 0,
+        "cacheHitRate": 0.8254
+      },
+      "errorBreakdown": {},
+      "mockLlmDelta": null
+    }
+  ],
+  "stoppedEarly": false,
+  "bottleneckStage": null,
+  "bottleneckReasons": [],
+  "finishedAt": "2026-12-18T09:17:31.497Z"
+}

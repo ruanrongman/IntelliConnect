@@ -1,0 +1,148 @@
+{
+  "startedAt": "2026-12-17T09:11:19.246Z",
+  "config": {
+    "baseUrl": "http://127.0.0.1:8080",
+    "productId": 1,
+    "stages": [
+      50,
+      100,
+      200,
+      400,
+      800,
+      1200,
+      2000,
+      3000,
+      5000
+    ],
+    "durationSec": 20,
+    "timeoutMs": 30000,
+    "maxErrorRate": 0.05,
+    "maxP95E2eMs": 10000,
+    "maxP95TtftMs": 5000
+  },
+  "stages": [
+    {
+      "concurrency": 50,
+      "elapsedSec": 36.11,
+      "totalRequests": 808,
+      "successRequests": 806,
+      "failedRequests": 2,
+      "errorRate": 0.0025,
+      "rps": 22.32,
+      "totalRps": 22.38,
+      "chunksPerSec": 267.85,
+      "ttftMs": {
+        "count": 806,
+        "min": 216.3,
+        "avg": 819.5,
+        "p50": 729.8,
+        "p90": 1551.6,
+        "p95": 1653.6,
+        "p99": 1747.6,
+        "max": 1934.4
+      },
+      "e2eMs": {
+        "count": 806,
+        "min": 573.4,
+        "avg": 1240.5,
+        "p50": 1123.9,
+        "p90": 2021,
+        "p95": 2196.3,
+        "p99": 2313.9,
+        "max": 2453.6
+      },
+      "errorBreakdown": {
+        "NET_HPE_INVALID_HEADER_TOKEN": 1,
+        "TIMEOUT": 1
+      },
+      "mockLlmDelta": {
+        "requests": 807,
+        "peakActive": 50,
+        "aborted": 0
+      }
+    },
+    {
+      "concurrency": 100,
+      "elapsedSec": 21.36,
+      "totalRequests": 1329,
+      "successRequests": 1329,
+      "failedRequests": 0,
+      "errorRate": 0,
+      "rps": 62.21,
+      "totalRps": 62.21,
+      "chunksPerSec": 746.54,
+      "ttftMs": {
+        "count": 1329,
+        "min": 363.2,
+        "avg": 1116.2,
+        "p50": 1091.6,
+        "p90": 1627.8,
+        "p95": 1708.9,
+        "p99": 1834,
+        "max": 2096.4
+      },
+      "e2eMs": {
+        "count": 1329,
+        "min": 839.2,
+        "avg": 1564.4,
+        "p50": 1513.4,
+        "p90": 2123,
+        "p95": 2224.2,
+        "p99": 2387.3,
+        "max": 2585.3
+      },
+      "errorBreakdown": {},
+      "mockLlmDelta": {
+        "requests": 1329,
+        "peakActive": 95,
+        "aborted": 0
+      }
+    },
+    {
+      "concurrency": 200,
+      "elapsedSec": 30.04,
+      "totalRequests": 952,
+      "successRequests": 950,
+      "failedRequests": 2,
+      "errorRate": 0.0021,
+      "rps": 31.63,
+      "totalRps": 31.69,
+      "chunksPerSec": 379.54,
+      "ttftMs": {
+        "count": 950,
+        "min": 768.6,
+        "avg": 3811.5,
+        "p50": 4237,
+        "p90": 4828.1,
+        "p95": 5029.3,
+        "p99": 5491.7,
+        "max": 5808.5
+      },
+      "e2eMs": {
+        "count": 950,
+        "min": 1565.6,
+        "avg": 4675.3,
+        "p50": 5007.6,
+        "p90": 5887.9,
+        "p95": 6115.9,
+        "p99": 6688.1,
+        "max": 6978.3
+      },
+      "errorBreakdown": {
+        "NET_ECONNRESET": 1,
+        "TIMEOUT": 1
+      },
+      "mockLlmDelta": {
+        "requests": 950,
+        "peakActive": 181,
+        "aborted": 0
+      }
+    }
+  ],
+  "stoppedEarly": true,
+  "bottleneckStage": 200,
+  "bottleneckReasons": [
+    "TTFT P95 首字延迟达到 5029.3ms（超过阈值 5000ms）"
+  ],
+  "finishedAt": "2026-12-17T09:12:52.797Z"
+}

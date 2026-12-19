@@ -1,0 +1,142 @@
+{
+  "startedAt": "2026-12-17T07:05:20.551Z",
+  "config": {
+    "baseUrl": "http://127.0.0.1:8080",
+    "productId": 1,
+    "stages": [
+      50,
+      100,
+      200,
+      400,
+      800,
+      1200,
+      2000,
+      3000,
+      5000
+    ],
+    "durationSec": 20,
+    "timeoutMs": 30000,
+    "maxErrorRate": 0.05,
+    "maxP95E2eMs": 10000,
+    "maxP95TtftMs": 5000
+  },
+  "stages": [
+    {
+      "concurrency": 50,
+      "elapsedSec": 21.46,
+      "totalRequests": 572,
+      "successRequests": 572,
+      "failedRequests": 0,
+      "errorRate": 0,
+      "rps": 26.65,
+      "totalRps": 26.65,
+      "chunksPerSec": 319.78,
+      "ttftMs": {
+        "count": 572,
+        "min": 417.2,
+        "avg": 1328.9,
+        "p50": 1133.6,
+        "p90": 2177,
+        "p95": 2437.6,
+        "p99": 2818.1,
+        "max": 2954.9
+      },
+      "e2eMs": {
+        "count": 572,
+        "min": 870.5,
+        "avg": 1823.7,
+        "p50": 1678.9,
+        "p90": 2663.7,
+        "p95": 2896.5,
+        "p99": 3322.9,
+        "max": 3531.2
+      },
+      "errorBreakdown": {},
+      "mockLlmDelta": {
+        "requests": 572,
+        "peakActive": 37,
+        "aborted": 0
+      }
+    },
+    {
+      "concurrency": 100,
+      "elapsedSec": 21.36,
+      "totalRequests": 839,
+      "successRequests": 839,
+      "failedRequests": 0,
+      "errorRate": 0,
+      "rps": 39.28,
+      "totalRps": 39.28,
+      "chunksPerSec": 471.4,
+      "ttftMs": {
+        "count": 839,
+        "min": 864.1,
+        "avg": 1874.6,
+        "p50": 1683.2,
+        "p90": 3045.6,
+        "p95": 3262.2,
+        "p99": 3537.2,
+        "max": 3877.5
+      },
+      "e2eMs": {
+        "count": 839,
+        "min": 1449,
+        "avg": 2457.3,
+        "p50": 2277.2,
+        "p90": 3529.3,
+        "p95": 3803.8,
+        "p99": 4114.1,
+        "max": 4642.6
+      },
+      "errorBreakdown": {},
+      "mockLlmDelta": {
+        "requests": 839,
+        "peakActive": 80,
+        "aborted": 0
+      }
+    },
+    {
+      "concurrency": 200,
+      "elapsedSec": 23.02,
+      "totalRequests": 973,
+      "successRequests": 973,
+      "failedRequests": 0,
+      "errorRate": 0,
+      "rps": 42.27,
+      "totalRps": 42.27,
+      "chunksPerSec": 507.2,
+      "ttftMs": {
+        "count": 973,
+        "min": 835.9,
+        "avg": 3860.7,
+        "p50": 3270,
+        "p90": 6445.4,
+        "p95": 8223.4,
+        "p99": 12065.3,
+        "max": 15879
+      },
+      "e2eMs": {
+        "count": 973,
+        "min": 1610.4,
+        "avg": 4413.8,
+        "p50": 3830,
+        "p90": 7099.3,
+        "p95": 8596.2,
+        "p99": 12506.1,
+        "max": 16679.2
+      },
+      "errorBreakdown": {},
+      "mockLlmDelta": {
+        "requests": 973,
+        "peakActive": 81,
+        "aborted": 0
+      }
+    }
+  ],
+  "stoppedEarly": true,
+  "bottleneckStage": 200,
+  "bottleneckReasons": [
+    "TTFT P95 首字延迟达到 8223.4ms（超过阈值 5000ms）"
+  ],
+  "finishedAt": "2026-12-17T07:06:32.412Z"
+}

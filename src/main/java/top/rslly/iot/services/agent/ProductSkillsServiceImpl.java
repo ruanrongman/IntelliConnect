@@ -44,6 +44,7 @@ import top.rslly.iot.param.request.ProductSkills;
 import top.rslly.iot.utility.ClaudeSkillMarkdownParser;
 import top.rslly.iot.utility.JwtTokenUtil;
 import top.rslly.iot.utility.MyFileUtil;
+import top.rslly.iot.utility.ShortTtlCache;
 import top.rslly.iot.utility.ai.tools.JsExecuteTool;
 import top.rslly.iot.utility.result.JsonResult;
 import top.rslly.iot.utility.result.ResultCode;
@@ -57,6 +58,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -98,6 +100,10 @@ public class ProductSkillsServiceImpl implements ProductSkillsService {
   private JsExecuteTool jsExecuteTool;
   @Value("${ota.bin.path}")
   private String binPath;
+  @Value("${ai.metadata-cache.ttl-ms:30000}")
+  private long metadataCacheTtlMs;
+  private final ShortTtlCache<Integer, List<ProductSkillsEntity>> skillsCache =
+      new ShortTtlCache<>(1024);
 
   @Override
   public List<ProductSkillsEntity> findAllById(int id) {
@@ -106,7 +112,9 @@ public class ProductSkillsServiceImpl implements ProductSkillsService {
 
   @Override
   public List<ProductSkillsEntity> findAllByProductId(int productId) {
-    return productSkillsRepository.findAllByProductId(productId);
+    List<ProductSkillsEntity> cached = skillsCache.getOrLoad(productId, metadataCacheTtlMs,
+        () -> List.copyOf(productSkillsRepository.findAllByProductId(productId)));
+    return new ArrayList<>(cached);
   }
 
   @Override
@@ -324,6 +332,7 @@ public class ProductSkillsServiceImpl implements ProductSkillsService {
       productSkillsEntity.setFilePath(fileName);
 
       productSkillsRepository.save(productSkillsEntity);
+      skillsCache.invalidate(productSkillsEntity.getProductId());
 
       return ResultTool.success();
 
@@ -367,6 +376,9 @@ public class ProductSkillsServiceImpl implements ProductSkillsService {
     }
     try {
       var result = productSkillsRepository.deleteAllById(id);
+      if (!result.isEmpty()) {
+        skillsCache.invalidate(result.get(0).getProductId());
+      }
       MyFileUtil.deleteFile(binPath + result.get(0).getFilePath());
       return ResultTool.success(result);
     } catch (IOException e) {

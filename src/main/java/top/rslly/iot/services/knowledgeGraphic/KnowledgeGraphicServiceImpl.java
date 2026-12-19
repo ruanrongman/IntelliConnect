@@ -51,6 +51,7 @@ import top.rslly.iot.utility.result.ResultTool;
 import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collector;
 import java.util.stream.Collectors;
@@ -79,19 +80,41 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
   private static final int QUERY_MAX_MATCHES = 2;
   private static final double EXPLICIT_QUERY_MIN_SCORE = 0.6D;
   private static final int EXPLICIT_QUERY_MAX_DEPTH = 6;
+  private static final int MAX_CACHED_PRODUCTS = 4096;
+  private static final int MAX_CACHED_ENTITY_TERMS = 5000;
+  private static final String MODE_KEYWORD = "keyword";
+  private static final String MODE_ALWAYS = "always";
+  private static final String MODE_OFF = "off";
+  private static final String DEFAULT_TRIGGER_KEYWORDS =
+      "知识图谱,图谱,记得,还记得,之前说,上次,回忆,档案,资料,喜欢什么,忌口,过敏,关系,knowledge graph,remember";
+
+  private record ProductGraphIndex(boolean empty, List<String> entityTerms, long expiresAtMs) {}
+
+  private record CachedLimits(KnowledgeGraphicContextQuery.Limits limits, long expiresAtMs) {}
+
+  private final ConcurrentHashMap<Integer, ProductGraphIndex> productGraphIndexCache =
+      new ConcurrentHashMap<>();
+  private final ConcurrentHashMap<Integer, CachedLimits> productLimitsCache =
+      new ConcurrentHashMap<>();
 
   /**
    * Per-turn prompt injection. Chroma score is (1 + cosine) / 2; with bge-small-zh unrelated chat
    * scored up to 0.77 and relevant questions from 0.79, so 0.6 (cosine 0.2) matched everything.
    */
+  @Value("${ai.knowledge_graphic.query.mode:keyword}")
+  private String contextQueryMode = MODE_KEYWORD;
+  @Value("${ai.knowledge_graphic.query.index-cache-ttl-ms:60000}")
+  private long productIndexTtlMs = 60_000L;
+  @Value("${ai.knowledge_graphic.query.trigger-keywords:" + DEFAULT_TRIGGER_KEYWORDS + "}")
+  private String triggerKeywordsConfig = DEFAULT_TRIGGER_KEYWORDS;
   @Value("${ai.knowledge_graphic.query.min-score:0.78}")
-  private double contextMinScore;
+  private double contextMinScore = 0.78D;
   @Value("${ai.knowledge_graphic.query.max-depth:1}")
-  private int contextMaxDepth;
+  private int contextMaxDepth = 1;
   @Value("${ai.knowledge_graphic.query.max-neighbors:10}")
-  private int contextMaxNeighbors;
+  private int contextMaxNeighbors = 10;
   @Value("${ai.knowledge_graphic.query.max-chars:1500}")
-  private int contextMaxChars;
+  private int contextMaxChars = 1500;
 
   @Autowired
   private UserConfigRepository userConfigRepository;
@@ -163,7 +186,21 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
   }
 
   public String queryKnowledgeGraphic(String query, int productId) {
-    KnowledgeGraphicContextQuery.Limits limits = contextQueryLimits(productId);
+    if (query == null || query.isBlank()) {
+      return null;
+    }
+    String mode = normalizedContextQueryMode();
+    if (MODE_OFF.equals(mode)) {
+      return null;
+    }
+    ProductGraphIndex graphIndex = getProductGraphIndex(productId);
+    if (graphIndex.empty()) {
+      return null;
+    }
+    if (MODE_KEYWORD.equals(mode) && !matchesFastFilter(query, graphIndex)) {
+      return null;
+    }
+    KnowledgeGraphicContextQuery.Limits limits = cachedContextQueryLimits(productId);
     List<KnowledgeGraphicNodeEntity> matchedNodes =
         matchNodes(query, productId, limits.minScore());
     if (matchedNodes == null || matchedNodes.isEmpty()) {
@@ -181,6 +218,107 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
     }
   }
 
+  private String normalizedContextQueryMode() {
+    if (contextQueryMode == null || contextQueryMode.isBlank()) {
+      return MODE_KEYWORD;
+    }
+    String normalized = contextQueryMode.trim().toLowerCase(Locale.ROOT);
+    if (MODE_ALWAYS.equals(normalized) || MODE_OFF.equals(normalized)) {
+      return normalized;
+    }
+    return MODE_KEYWORD;
+  }
+
+  private ProductGraphIndex getProductGraphIndex(int productId) {
+    long now = System.currentTimeMillis();
+    ProductGraphIndex cached = productGraphIndexCache.get(productId);
+    if (cached != null && cached.expiresAtMs() > now) {
+      return cached;
+    }
+    List<KnowledgeGraphicNodeEntity> nodes =
+        knowledgeGraphicNodeRepository.findAllByProductId(productId);
+    ProductGraphIndex built;
+    long ttl = Math.max(0L, productIndexTtlMs);
+    if (nodes == null || nodes.isEmpty()) {
+      built = new ProductGraphIndex(true, Collections.emptyList(), now + ttl);
+    } else {
+      LinkedHashSet<String> terms = new LinkedHashSet<>();
+      for (KnowledgeGraphicNodeEntity node : nodes) {
+        if (terms.size() >= MAX_CACHED_ENTITY_TERMS) {
+          break;
+        }
+        if (node == null || node.getName() == null) {
+          continue;
+        }
+        String term = node.getName().trim().toLowerCase(Locale.ROOT);
+        if (isValidFilterTerm(term)) {
+          terms.add(term);
+        }
+      }
+      built = new ProductGraphIndex(false, List.copyOf(terms), now + ttl);
+    }
+    if (ttl > 0L) {
+      if (productGraphIndexCache.size() >= MAX_CACHED_PRODUCTS) {
+        productGraphIndexCache.clear();
+      }
+      productGraphIndexCache.put(productId, built);
+    }
+    return built;
+  }
+
+  private boolean isValidFilterTerm(String term) {
+    if (term.isEmpty()) {
+      return false;
+    }
+    if (term.length() >= 2) {
+      return true;
+    }
+    // Avoid matching single ASCII letters/digits like "a" or "1", while allowing single CJK terms.
+    return term.charAt(0) > 0x7F;
+  }
+
+  private boolean matchesFastFilter(String query, ProductGraphIndex graphIndex) {
+    String normalizedQuery = query.trim().toLowerCase(Locale.ROOT);
+    for (String entityTerm : graphIndex.entityTerms()) {
+      if (normalizedQuery.contains(entityTerm)) {
+        return true;
+      }
+    }
+    if (triggerKeywordsConfig != null && !triggerKeywordsConfig.isBlank()) {
+      String[] keywords = triggerKeywordsConfig.split(",");
+      for (String rawKeyword : keywords) {
+        String keyword = rawKeyword.trim().toLowerCase(Locale.ROOT);
+        if (!keyword.isEmpty() && normalizedQuery.contains(keyword)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private KnowledgeGraphicContextQuery.Limits cachedContextQueryLimits(int productId) {
+    long ttl = Math.max(0L, productIndexTtlMs);
+    if (ttl == 0L) {
+      return contextQueryLimits(productId);
+    }
+    long now = System.currentTimeMillis();
+    CachedLimits cached = productLimitsCache.get(productId);
+    if (cached != null && cached.expiresAtMs() > now) {
+      return cached.limits();
+    }
+    KnowledgeGraphicContextQuery.Limits limits = contextQueryLimits(productId);
+    if (productLimitsCache.size() >= MAX_CACHED_PRODUCTS) {
+      productLimitsCache.clear();
+    }
+    productLimitsCache.put(productId, new CachedLimits(limits, now + ttl));
+    return limits;
+  }
+
+  void invalidateProductGraphIndex(int productId) {
+    productGraphIndexCache.remove(productId);
+    productLimitsCache.remove(productId);
+  }
+
   @Override
   public JsonResult<?> queryKnowledgeGraphicJsonResult(String query, int productId) {
     KnowledgeGraphic knowledgeGraphic = queryKnowledgeGraphicData(query, productId);
@@ -192,6 +330,9 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
 
   /** Explicit graph lookups (API, graph agent tool) keep the original wide recall. */
   private KnowledgeGraphic queryKnowledgeGraphicData(String query, int productId) {
+    if (query == null || query.isBlank() || getProductGraphIndex(productId).empty()) {
+      return null;
+    }
     List<KnowledgeGraphicNodeEntity> matchedNodes =
         matchNodes(query, productId, EXPLICIT_QUERY_MIN_SCORE);
     if (matchedNodes == null || matchedNodes.isEmpty()) {
@@ -509,6 +650,7 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
     KnowledgeGraphicNodeEntity nodeDb = knowledgeGraphicNodeRepository.save(node);
+    invalidateProductGraphIndex(nodeDb.getProductId());
     this.updateKnowledgeGraphicNodeEmbedding(nodeDb);
     return ResultTool.success();
   }
@@ -537,6 +679,7 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
     nodeDb.setProductId(node.productId);
     nodeDb.setCreateEpoch(currentEpoch);
     nodeDb = knowledgeGraphicNodeRepository.save(nodeDb);
+    invalidateProductGraphIndex(nodeDb.getProductId());
     this.updateKnowledgeGraphicNodeEmbedding(nodeDb);
     if (node.attributes != null && !node.attributes.isEmpty()) {
       this.addAttributes(node.attributes, nodeDb.getId());
@@ -576,6 +719,7 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
     node.setProductId(productId);
     node.setCreateEpoch(currentEpoch);
     node = knowledgeGraphicNodeRepository.save(node);
+    invalidateProductGraphIndex(productId);
     if (needEmbedding)
       this.updateKnowledgeGraphicNodeEmbedding(node);
     return ResultTool.success(node);
@@ -699,6 +843,7 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
     knowledgeGraphicRelationRepository.deleteAllByFrom(node.getId());
     knowledgeGraphicRelationRepository.deleteAllByTo(node.getId());
     knowledgeGraphicAttributeRepository.deleteByBelong(node.getId());
+    invalidateProductGraphIndex(node.getProductId());
     this.deleteKnowledgeGraphicNodeEmbedding(node.getId());
     return ResultTool.success();
   }
@@ -715,6 +860,7 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
     knowledgeGraphicRelationRepository.deleteAllByFrom(node.getId());
     knowledgeGraphicRelationRepository.deleteAllByTo(node.getId());
     knowledgeGraphicAttributeRepository.deleteByBelong(node.getId());
+    invalidateProductGraphIndex(productId);
     this.deleteKnowledgeGraphicNodeEmbedding(node.getId());
     return ResultTool.success();
   }
@@ -730,6 +876,7 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
     knowledgeGraphicRelationRepository.deleteAllByFrom(id);
     knowledgeGraphicRelationRepository.deleteAllByTo(id);
     knowledgeGraphicAttributeRepository.deleteByBelong(id);
+    invalidateProductGraphIndex(node.getProductId());
     this.deleteKnowledgeGraphicNodeEmbedding(id);
     return ResultTool.success();
   }
@@ -740,6 +887,7 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
     List<KnowledgeGraphicNodeEntity> nodes =
         knowledgeGraphicNodeRepository.findAllByProductId(productId);
     if (nodes.isEmpty()) {
+      invalidateProductGraphIndex(productId);
       this.deleteKnowledgeGraphicNodesEmbedding(productId);
       return ResultTool.success();
     }
@@ -748,6 +896,7 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
         return ResultTool.fail();
       }
     }
+    invalidateProductGraphIndex(productId);
     this.deleteKnowledgeGraphicNodesEmbedding(productId);
     return ResultTool.success();
   }
@@ -760,6 +909,7 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
     node = knowledgeGraphicNodeRepository.save(node);
+    invalidateProductGraphIndex(node.getProductId());
     this.updateKnowledgeGraphicNodeEmbedding(node);
     return ResultTool.success();
   }
@@ -779,6 +929,7 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
     node.setName(name);
     node.setDes(des);
     node = knowledgeGraphicNodeRepository.save(node);
+    invalidateProductGraphIndex(node.getProductId());
     this.updateKnowledgeGraphicNodeEmbedding(node);
     return ResultTool.success();
   }
@@ -800,6 +951,7 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
     nodeDb.setName(name);
     nodeDb.setDes(normalizeNodeDescription(node.getDes(), name));
     knowledgeGraphicNodeRepository.save(nodeDb);
+    invalidateProductGraphIndex(nodeDb.getProductId());
     if (node.attributes != null && !node.attributes.isEmpty()) {
       this.addAttributes(node.attributes, nodeDb.getId());
     }

@@ -27,7 +27,9 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 import top.rslly.iot.utility.ai.ConversationHistoryCodec;
 import top.rslly.iot.utility.ai.ConversationMemoryPolicy;
 import top.rslly.iot.utility.ai.ModelMessage;
@@ -41,9 +43,15 @@ import top.rslly.iot.utility.ai.llm.usage.LlmUsageContext;
  */
 final class PromptTokenBudget {
   private static final int MAX_BASELINES = 256;
+  private static final int MAX_TOOL_ESTIMATE_CACHE = 256;
   private static final long MAX_AGE_NANOS = Duration.ofHours(48).toNanos();
+  private static final ConcurrentHashMap<String, ToolEstimate> TOOL_ESTIMATE_CACHE =
+      new ConcurrentHashMap<>();
   private final AtomicLong sequence = new AtomicLong();
+  private final ReentrantLock baselinesLock = new ReentrantLock();
   private final LinkedHashMap<Key, Baseline> baselines = new LinkedHashMap<>(16, 0.75f, true);
+
+  private record ToolEstimate(String fingerprint, long estimatedTokens) {}
 
   record Key(Integer productId, String chatId, String purpose, String tools) {}
 
@@ -52,12 +60,15 @@ final class PromptTokenBudget {
   private record Baseline(Snapshot input, long promptTokens, long timeNanos) {}
 
   long estimate(List<ModelMessage> messages, List<FunctionToolSpec> tools) {
-    long fallback = localEstimate(messages, tools);
-    Snapshot input = capture(messages, tools);
+    ToolEstimate toolEstimate = estimateTools(tools);
+    long fallback = ConversationMemoryPolicy.estimateMessageTokens(messages)
+        + toolEstimate.estimatedTokens();
+    Snapshot input = capture(messages, toolEstimate, fallback);
     if (input == null) {
       return fallback;
     }
-    synchronized (baselines) {
+    baselinesLock.lock();
+    try {
       Baseline previous = baselines.get(input.key());
       if (previous == null || previous.promptTokens() <= 0
           || System.nanoTime() - previous.timeNanos() > MAX_AGE_NANOS
@@ -69,10 +80,20 @@ final class PromptTokenBudget {
       // A large removed runtime block can make the estimated delta exceed the measured input.
       // Such a baseline cannot predict this request; never interpret it as zero input.
       return calibrated > 0L ? calibrated : fallback;
+    } finally {
+      baselinesLock.unlock();
     }
   }
 
   Snapshot capture(List<ModelMessage> messages, List<FunctionToolSpec> tools) {
+    ToolEstimate toolEstimate = estimateTools(tools);
+    long estimatedTokens = ConversationMemoryPolicy.estimateMessageTokens(messages)
+        + toolEstimate.estimatedTokens();
+    return capture(messages, toolEstimate, estimatedTokens);
+  }
+
+  private Snapshot capture(List<ModelMessage> messages, ToolEstimate toolEstimate,
+      long estimatedTokens) {
     LlmUsageContext.Frame frame = LlmUsageContext.current();
     // Conversation requests have [system, native history..., current user]. Auxiliary calls and
     // tool-loop requests with a different layout do not supply conversation baselines.
@@ -83,18 +104,18 @@ final class PromptTokenBudget {
         || !"user".equals(messages.getLast().getRole())) {
       return null;
     }
-    Key key = new Key(frame.productId(), frame.chatId(), purpose(),
-        fingerprint(FunctionToolSpec.toEstimateJson(tools)));
+    Key key = new Key(frame.productId(), frame.chatId(), purpose(), toolEstimate.fingerprint());
     List<String> history = messages.subList(1, messages.size() - 1).stream()
         .map(PromptTokenBudget::stamp).toList();
-    return new Snapshot(key, history, localEstimate(messages, tools), sequence.incrementAndGet());
+    return new Snapshot(key, history, estimatedTokens, sequence.incrementAndGet());
   }
 
   void record(Snapshot input, LlmUsage usage) {
     if (input == null) {
       return;
     }
-    synchronized (baselines) {
+    baselinesLock.lock();
+    try {
       Baseline previous = baselines.get(input.key());
       if (previous != null && previous.input().sequence() > input.sequence()) {
         return; // An older stream may finish after a newer request.
@@ -105,12 +126,29 @@ final class PromptTokenBudget {
       while (baselines.size() > MAX_BASELINES) {
         baselines.remove(baselines.keySet().iterator().next());
       }
+    } finally {
+      baselinesLock.unlock();
     }
   }
 
   static long localEstimate(List<ModelMessage> messages, List<FunctionToolSpec> tools) {
     return ConversationMemoryPolicy.estimateMessageTokens(messages)
-        + ConversationMemoryPolicy.estimateText(FunctionToolSpec.toEstimateJson(tools));
+        + estimateTools(tools).estimatedTokens();
+  }
+
+  private static ToolEstimate estimateTools(List<FunctionToolSpec> tools) {
+    String toolsJson = FunctionToolSpec.toEstimateJson(tools);
+    ToolEstimate cached = TOOL_ESTIMATE_CACHE.get(toolsJson);
+    if (cached != null) {
+      return cached;
+    }
+    ToolEstimate computed = new ToolEstimate(
+        fingerprint(toolsJson), ConversationMemoryPolicy.estimateText(toolsJson));
+    if (TOOL_ESTIMATE_CACHE.size() >= MAX_TOOL_ESTIMATE_CACHE) {
+      TOOL_ESTIMATE_CACHE.clear();
+    }
+    TOOL_ESTIMATE_CACHE.putIfAbsent(toolsJson, computed);
+    return computed;
   }
 
   private static boolean extendsHistory(List<String> previous, List<String> current) {
