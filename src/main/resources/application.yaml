@@ -24,10 +24,6 @@ websocket:
   # 空闲会话超时时间（毫秒），默认 9000000（150 分钟）
   max-session-idle-timeout-ms: 9000000
 spring:
-  config:
-    import:
-      - optional:file:./application-local.yaml
-      - optional:file:./.env.local[.properties]
   threads:
     virtual:
       enabled: true
