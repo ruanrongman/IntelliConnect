@@ -2,7 +2,7 @@
 
 本目录提供针对 `POST /api/v2/aiControl/stream`（SSE 流式对话接口）的零依赖本地压测工具集，通过本地 Mock LLM 隔离外部大模型接口，**不消耗真实 Token、不触发上游 QPS/RPM 限流**，同时完整覆盖 JWT 鉴权、Tomcat + 虚拟线程、MySQL（Druid）、Redis、Router、SSE 推送及异步落库全链路。
 
-完整压测方法与四轮优化对比报告见：[docs/ai_stream_loadtest.md](../../docs/ai_stream_loadtest.md)。
+压测基准数据与性能配置参考见：[docs/ai_stream_loadtest.md](../../docs/ai_stream_loadtest.md)。
 
 ---
 
