@@ -27,23 +27,216 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.data.redis.core.RedisTemplate;
 import top.rslly.iot.services.McpEndpointConfigService;
+import top.rslly.iot.services.agent.OtaXiaozhiServiceImpl;
 import top.rslly.iot.utility.RedisUtil;
+import top.rslly.iot.utility.ai.chain.Router;
 import top.rslly.iot.utility.ai.mcp.McpProtocolDeal;
 import top.rslly.iot.utility.ai.mcp.McpWebsocket;
+import top.rslly.iot.utility.ai.voice.TTS.TtsServiceFactory;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.Map;
+import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 class XiaoZhiWebsocketMessageTest {
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void normalStopFollowsAudioButAbortDiscardsAudioAndPrecedesControl(boolean abort)
+      throws Exception {
+    String chatId = "stop-order-" + abort;
+    Session session = mock(Session.class);
+    RemoteEndpoint.Basic remote = mock(RemoteEndpoint.Basic.class);
+    when(session.isOpen()).thenReturn(true);
+    when(session.getBasicRemote()).thenReturn(remote);
+    CountDownLatch sending = new CountDownLatch(1);
+    CountDownLatch resume = new CountDownLatch(1);
+    BlockingQueue<String> sent = new LinkedBlockingQueue<>();
+    doAnswer(call -> {
+      String text = call.getArgument(0);
+      if ("start".equals(text)) {
+        sending.countDown();
+        resume.await(5, TimeUnit.SECONDS);
+      } else {
+        sent.add(text);
+      }
+      return null;
+    }).when(remote).sendText(anyString());
+    doAnswer(call -> {
+      sent.add("audio");
+      return null;
+    }).when(remote).sendBinary(any(ByteBuffer.class));
+    XiaoZhiWebsocket.clients.put(chatId, session);
+    XiaoZhiWebsocket.initSendContext(chatId);
+    try {
+      long generation = XiaoZhiWebsocket.nextGeneration(chatId);
+      XiaoZhiWebsocket.enqueueText(chatId, "start", generation);
+      Assertions.assertTrue(sending.await(2, TimeUnit.SECONDS));
+      XiaoZhiWebsocket.enqueueBinary(chatId, ByteBuffer.wrap(new byte[] {1}), generation);
+      XiaoZhiWebsocket.enqueueControlText(chatId, session, "control");
+      if (abort) {
+        generation = XiaoZhiWebsocket.abortCurrentOutput(chatId);
+      } else {
+        XiaoZhiWebsocket.finishAudioOutput(chatId, generation);
+      }
+      XiaoZhiWebsocket.enqueueTtsStop(chatId, generation);
+      XiaoZhiWebsocket.enqueueControlText(chatId, session, "done");
+      resume.countDown();
+      String stop = "{\"type\":\"tts\",\"state\":\"stop\"}";
+      List<String> expected = abort ? List.of(stop, "control", "done")
+          : List.of("audio", "control", stop, "done");
+      for (String frame : expected) {
+        Assertions.assertEquals(frame, sent.poll(2, TimeUnit.SECONDS));
+      }
+    } finally {
+      resume.countDown();
+      XiaoZhiWebsocket.closeSendContext(chatId);
+      XiaoZhiWebsocket.clients.remove(chatId);
+      XiaoZhiWebsocket.isAbort.remove(chatId);
+      XiaoZhiWebsocket.haveVoice.remove(chatId);
+      XiaoZhiWebsocket.voiceContent.remove(chatId);
+    }
+  }
+
+  @Test
+  void disconnectInvalidatesVoiceBeforeUpdatingDeviceStatusAndKeepsNewSession() {
+    String chatId = "disconnect-generation-test";
+    Session oldSession = mock(Session.class);
+    Session newSession = mock(Session.class);
+    when(oldSession.isOpen()).thenReturn(true);
+    when(newSession.isOpen()).thenReturn(true);
+    when(oldSession.getUserProperties()).thenReturn(Map.of("Device-Id", "test-device"));
+    OtaXiaozhiServiceImpl ota = mock(OtaXiaozhiServiceImpl.class);
+    Object previousOta = ReflectionTestUtils.getField(XiaoZhiWebsocket.class, "otaXiaozhiService");
+    Object previousUtil = ReflectionTestUtils.getField(XiaoZhiWebsocket.class, "xiaoZhiUtil");
+    ReflectionTestUtils.setField(XiaoZhiWebsocket.class, "otaXiaozhiService", ota);
+    ReflectionTestUtils.setField(XiaoZhiWebsocket.class, "xiaoZhiUtil", mock(XiaoZhiUtil.class));
+    XiaoZhiWebsocket endpoint = new XiaoZhiWebsocket();
+    ReflectionTestUtils.setField(endpoint, "chatId", chatId);
+    XiaoZhiWebsocket.clients.put(chatId, oldSession);
+    XiaoZhiWebsocket.initSendContext(chatId);
+    long generation = XiaoZhiWebsocket.currentGeneration(chatId);
+    long inputRound = XiaoZhiWebsocket.beginInputRound(chatId);
+    when(ota.findAllByDeviceId("test-device")).thenAnswer(call -> {
+      Assertions.assertFalse(XiaoZhiWebsocket.isCurrentGeneration(chatId, generation));
+      Assertions.assertFalse(XiaoZhiWebsocket.isCurrentInputRound(chatId, inputRound));
+      Assertions.assertEquals(0L, XiaoZhiWebsocket.currentGeneration(chatId));
+      return List.of();
+    });
+    try {
+      endpoint.onClose(oldSession);
+      verify(ota).findAllByDeviceId("test-device");
+      Assertions.assertEquals(0L, XiaoZhiWebsocket.nextGeneration(chatId));
+      XiaoZhiWebsocket.clients.put(chatId, newSession);
+      XiaoZhiWebsocket.initSendContext(chatId);
+      long newGeneration = XiaoZhiWebsocket.currentGeneration(chatId);
+      endpoint.onClose(oldSession);
+      Assertions.assertSame(newSession, XiaoZhiWebsocket.clients.get(chatId));
+      Assertions.assertTrue(XiaoZhiWebsocket.isCurrentGeneration(chatId, newGeneration));
+      Assertions.assertFalse(XiaoZhiWebsocket.isCurrentGeneration(chatId, generation));
+      Assertions.assertFalse(XiaoZhiWebsocket.tryClaimInputRound(chatId, inputRound));
+      var playback = XiaoZhiWebsocket.registerPlayback(chatId, newSession,
+          new LinkedBlockingQueue<>(), newGeneration);
+      Assertions.assertNotNull(playback);
+      Assertions.assertNull(XiaoZhiWebsocket.registerPlayback(chatId, oldSession,
+          new LinkedBlockingQueue<>(), generation));
+      Assertions.assertEquals(0L, XiaoZhiWebsocket.nextGeneration(chatId, inputRound));
+      Assertions.assertSame(playback, XiaoZhiWebsocket.activePlayback.get(chatId));
+      verify(ota, times(1)).findAllByDeviceId("test-device");
+    } finally {
+      XiaoZhiWebsocket.cancelActivePlayback(chatId);
+      XiaoZhiWebsocket.clients.remove(chatId);
+      XiaoZhiWebsocket.closeSendContext(chatId);
+      ReflectionTestUtils.setField(XiaoZhiWebsocket.class, "otaXiaozhiService", previousOta);
+      ReflectionTestUtils.setField(XiaoZhiWebsocket.class, "xiaoZhiUtil", previousUtil);
+    }
+  }
+
+  @Test
+  void cancellingTtsDoesNotInterruptAnInProgressMetadataRead() throws Exception {
+    String chatId = "tts-disconnect-test";
+    Session session = mock(Session.class);
+    when(session.isOpen()).thenReturn(true);
+    XiaoZhiUtil util = new XiaoZhiUtil();
+    TtsServiceFactory tts = mock(TtsServiceFactory.class);
+    RedisTemplate<?, ?> redis = mock(RedisTemplate.class);
+    ReflectionTestUtils.setField(util, "ttsServiceFactory", tts);
+    ReflectionTestUtils.setField(util, "bytesRedisTemplate", redis);
+    CountDownLatch reading = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    AtomicReference<Thread> worker = new AtomicReference<>();
+    AtomicReference<Throwable> readFailure = new AtomicReference<>();
+    when(tts.getCacheFingerprint(1)).thenAnswer(call -> {
+      worker.set(Thread.currentThread());
+      reading.countDown();
+      try {
+        release.await();
+      } catch (InterruptedException e) {
+        readFailure.set(e);
+        Thread.currentThread().interrupt();
+      }
+      return "voice";
+    });
+    BlockingQueue<Object> tasks = new LinkedBlockingQueue<>();
+    XiaoZhiWebsocket.clients.put(chatId, session);
+    XiaoZhiWebsocket.initSendContext(chatId);
+    try {
+      ReflectionTestUtils.invokeMethod(util, "enqueueTtsTask", tasks, new TtsPrefetchWindow(),
+          chatId, "讲个故事。", 1, XiaoZhiWebsocket.currentGeneration(chatId));
+      Assertions.assertTrue(reading.await(2, TimeUnit.SECONDS));
+      XiaoZhiWebsocket.clients.remove(chatId);
+      XiaoZhiWebsocket.closeSendContext(chatId);
+      ReflectionTestUtils.invokeMethod(util, "clearPendingPlaybackTasks", tasks);
+      release.countDown();
+      worker.get().join(2000);
+      Assertions.assertFalse(worker.get().isAlive());
+      Assertions.assertNull(readFailure.get());
+      verifyNoInteractions(redis);
+    } finally {
+      release.countDown();
+      XiaoZhiWebsocket.clients.remove(chatId);
+      XiaoZhiWebsocket.closeSendContext(chatId);
+      util.shutdownExecutors();
+    }
+  }
+
+  @Test
+  void abandonedResponseQueueIsRemovedOnlyAfterItsModelCompletes() {
+    String chatId = "abandoned-response-test";
+    XiaoZhiUtil util = new XiaoZhiUtil();
+    var queue = new LinkedBlockingQueue<String>();
+    var newQueue = new LinkedBlockingQueue<String>();
+    var response = new CompletableFuture<String>();
+    Router.queueMap.put(chatId, queue);
+    try {
+      ReflectionTestUtils.invokeMethod(util, "clearAbandonedResponseQueue", chatId, queue,
+          response);
+      Assertions.assertSame(queue, Router.queueMap.get(chatId));
+      Router.queueMap.put(chatId, newQueue);
+      response.complete("done");
+      Assertions.assertSame(newQueue, Router.queueMap.get(chatId));
+      var finalResponse = new CompletableFuture<String>();
+      ReflectionTestUtils.invokeMethod(util, "clearAbandonedResponseQueue", chatId, newQueue,
+          finalResponse);
+      finalResponse.complete("done");
+      Assertions.assertNull(Router.queueMap.get(chatId));
+    } finally {
+      Router.queueMap.remove(chatId);
+      util.shutdownExecutors();
+    }
+  }
 
   @Test
   void buildTtsSentenceStartMessageEscapesText() {

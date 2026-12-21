@@ -24,10 +24,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import top.rslly.iot.services.agent.ProductRoleServiceImpl;
 import top.rslly.iot.services.agent.ProductVoiceDiyServiceImpl;
+import top.rslly.iot.utility.smartVoice.XiaoZhiWebsocket;
 
 import jakarta.websocket.Session;
 
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 @Component
@@ -63,6 +65,10 @@ public class TtsServiceFactory {
   @Deprecated
   public void websocketAudioSync(String text, Session session, String chatId, int productId,
       long generation) {
+    if (session == null || !session.isOpen()
+        || !XiaoZhiWebsocket.isCurrentGeneration(chatId, generation)) {
+      return;
+    }
     TtsOptions options = resolveTtsOptions(productId);
     TtsService ttsService = getTtsService(options.provider);
     ttsService.websocketAudioSync(text, options.pitch, options.speed, session, chatId,
@@ -81,6 +87,19 @@ public class TtsServiceFactory {
     TtsService ttsService = getTtsService(options.provider);
     return ttsService.streamTextAudio(chatId, text, options.pitch, options.speed, options.voice,
         onChunk);
+  }
+
+  public boolean streamTextAudio(String chatId, String text, int productId,
+      BooleanSupplier isActive, Consumer<byte[]> onChunk) {
+    if (!isActive.getAsBoolean()) {
+      return false;
+    }
+    TtsOptions options = resolveTtsOptions(productId);
+    if (!isActive.getAsBoolean()) {
+      return false;
+    }
+    return getTtsService(options.provider).streamTextAudio(chatId, text, options.pitch,
+        options.speed, options.voice, isActive, onChunk);
   }
 
   public boolean streamTextAudio(String chatId, String text, int productId, int sampleRate,

@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.websocket.Session;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import top.rslly.iot.utility.ai.voice.AudioFrameDuration;
@@ -48,6 +49,8 @@ import java.util.UUID;
 @Slf4j
 @Component
 public class MiniMaxTtsService implements TtsService {
+  @Autowired
+  private TtsOpusConfig opusConfig = TtsOpusConfig.DEFAULT;
 
   private static final String API_URL = "https://api.minimaxi.com/v1/t2a_v2";
   private static final String DEFAULT_MODEL = "speech-02-hd";
@@ -100,8 +103,7 @@ public class MiniMaxTtsService implements TtsService {
     List<byte[]> audioList = new ArrayList<>();
     // End-of-stream marker: an empty byte array.
     final byte[] EOS = new byte[0];
-    final OpusEncoderUtils encoder =
-        new OpusEncoderUtils(sampleRate, 1, frameDurationMs);
+    final OpusEncoderUtils encoder = opusConfig.createEncoder(sampleRate, frameDurationMs, 0);
     String tempFilePath = null;
 
     try {

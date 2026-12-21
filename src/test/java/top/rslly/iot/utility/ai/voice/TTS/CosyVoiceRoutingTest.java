@@ -32,6 +32,10 @@ import java.nio.ByteBuffer;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,6 +47,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.aop.framework.ProxyFactory;
 import top.rslly.iot.models.ProductRoleEntity;
 import top.rslly.iot.services.agent.ProductRoleServiceImpl;
@@ -52,6 +57,33 @@ import top.rslly.iot.utility.ai.voice.VoiceTimbre;
 class CosyVoiceRoutingTest {
   private Text2audio service;
   private Object originalParam;
+
+  @Test
+  void missingOpusSettingUsesVoiceDefault() {
+    new ApplicationContextRunner().withUserConfiguration(TtsOpusConfig.class).run(context -> {
+      var config = context.getBean(TtsOpusConfig.class);
+      assertEquals(5, config.createEncoder(16000, 60, 5).getEncoder().getComplexity());
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 5, 10})
+  void configuredOpusComplexityReachesEncoder(int complexity) {
+    new ApplicationContextRunner().withUserConfiguration(TtsOpusConfig.class)
+        .withPropertyValues("ai.tts.opus-complexity=" + complexity).run(context -> {
+          var config = context.getBean(TtsOpusConfig.class);
+          var encoder = config.createEncoder(24000, 20, 5);
+          assertEquals(complexity, encoder.getEncoder().getComplexity());
+          assertEquals(24000, encoder.getBitrate());
+          assertEquals(1, encoder.encodePcmToOpus(new byte[960], true).size());
+        });
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {-1, 11})
+  void invalidOpusComplexityIsRejected(int complexity) {
+    assertThrows(IllegalArgumentException.class, () -> new TtsOpusConfig(complexity));
+  }
 
   @BeforeEach
   void setUp() {
@@ -64,6 +96,54 @@ class CosyVoiceRoutingTest {
   @AfterEach
   void restoreParameters() {
     ReflectionTestUtils.setField(Text2audio.class, "param", originalParam);
+  }
+
+  @Test
+  void cancelledRequestStopsWaitingForDashScopePermit() throws Exception {
+    service.setDashscopeAcquireTimeoutMs(30_000);
+    Semaphore semaphore = (Semaphore) ReflectionTestUtils.getField(service, "ttsSemaphore");
+    assertNotNull(semaphore);
+    semaphore.acquire();
+    AtomicBoolean active = new AtomicBoolean(true);
+    try (var mocked = mockConstruction(SpeechSynthesizer.class)) {
+      Thread canceller = Thread.ofVirtual().start(() -> {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!semaphore.hasQueuedThreads() && System.nanoTime() < deadline) {
+          LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+        }
+        active.set(false);
+      });
+      try {
+        assertFalse(service.streamTextAudio("cancelled", "测试", 1.0f, 1.0f,
+            "longxiaochun", active::get, packet -> fail("Cancelled speech emitted audio")));
+        assertEquals(1, mocked.constructed().size());
+        verify(mocked.constructed().getFirst(), never()).call(anyString());
+        assertEquals(0, semaphore.availablePermits());
+      } finally {
+        active.set(false);
+        canceller.join(5000);
+      }
+    } finally {
+      semaphore.release();
+    }
+  }
+
+  @Test
+  void cancelledSynthesisEndsUpstreamRequestAndReturnsPermit() {
+    AtomicBoolean active = new AtomicBoolean(true);
+    try (var mocked = mockConstruction(SpeechSynthesizer.class, (synthesizer, context) -> {
+      when(synthesizer.call(anyString())).thenAnswer(call -> {
+        active.set(false);
+        return null;
+      });
+    })) {
+      assertFalse(service.streamTextAudio("cancelled", "测试", 1.0f, 1.0f,
+          "longxiaochun", active::get, packet -> fail("Cancelled speech emitted audio")));
+      verify(mocked.constructed().getFirst()).streamingCancel();
+      Semaphore semaphore = (Semaphore) ReflectionTestUtils.getField(service, "ttsSemaphore");
+      assertNotNull(semaphore);
+      assertEquals(1, semaphore.availablePermits());
+    }
   }
 
   static Stream<Arguments> routes() {

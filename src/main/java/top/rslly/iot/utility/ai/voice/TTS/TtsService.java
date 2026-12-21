@@ -21,10 +21,12 @@ package top.rslly.iot.utility.ai.voice.TTS;
 
 import jakarta.websocket.Session;
 import top.rslly.iot.utility.ai.voice.AudioUtils;
+import top.rslly.iot.utility.smartVoice.XiaoZhiWebsocket;
 
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 public interface TtsService {
@@ -36,7 +38,10 @@ public interface TtsService {
     Thread playbackThread = Thread.ofVirtual().start(
         () -> AudioUtils.asyncSendAudioQueue(chatId, session, audioQueue, generation));
     try {
-      streamTextAudio(chatId, text, pitch, speed, voice, audioQueue::offer);
+      streamTextAudio(chatId, text, pitch, speed, voice,
+          () -> session != null && session.isOpen()
+              && XiaoZhiWebsocket.isCurrentGeneration(chatId, generation),
+          audioQueue::offer);
     } finally {
       audioQueue.offer(AUDIO_EOS);
       try {
@@ -62,6 +67,19 @@ public interface TtsService {
   default boolean streamTextAudio(String chatId, String text, Float pitch, Float speed,
       String voice, Consumer<byte[]> onChunk) {
     return emitAudioFrames(getTextAudio(chatId, text, pitch, speed, voice), onChunk);
+  }
+
+  default boolean streamTextAudio(String chatId, String text, Float pitch, Float speed,
+      String voice, BooleanSupplier isActive, Consumer<byte[]> onChunk) {
+    if (!isActive.getAsBoolean()) {
+      return false;
+    }
+    boolean success = streamTextAudio(chatId, text, pitch, speed, voice, frame -> {
+      if (isActive.getAsBoolean()) {
+        onChunk.accept(frame);
+      }
+    });
+    return success && isActive.getAsBoolean();
   }
 
   default boolean streamTextAudio(String chatId, String text, Float pitch, Float speed,

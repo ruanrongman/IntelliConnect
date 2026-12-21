@@ -23,6 +23,7 @@ import io.github.whitemagic2014.tts.TTS;
 import io.github.whitemagic2014.tts.TTSVoice;
 import io.github.whitemagic2014.tts.bean.Voice;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import top.rslly.iot.utility.ai.voice.AudioFrameDuration;
 import top.rslly.iot.utility.ai.voice.AudioUtils;
@@ -38,6 +39,8 @@ import java.util.stream.Collectors;
 @Slf4j
 @Component
 public class EdgeTTs implements TtsService {
+  @Autowired
+  private TtsOpusConfig opusConfig = TtsOpusConfig.DEFAULT;
   private static final String myVoice = "zh-CN-XiaoyiNeural";
 
   @Override
@@ -66,8 +69,7 @@ public class EdgeTTs implements TtsService {
     List<byte[]> audioList = new ArrayList<>();
     // End-of-stream marker: an empty byte array.
     final byte[] EOS = new byte[0];
-    final OpusEncoderUtils encoder =
-        new OpusEncoderUtils(sampleRate, 1, frameDurationMs);
+    final OpusEncoderUtils encoder = opusConfig.createEncoder(sampleRate, frameDurationMs, 0);
     String fullPath = null;
     // 计算Edge TTS的rate参数 (将0.5-2.0映射到-50%到+100%)
     // speed=0.5 -> rate=-50%, speed=1.0 -> rate=+0%, speed=2.0 -> rate=+100%

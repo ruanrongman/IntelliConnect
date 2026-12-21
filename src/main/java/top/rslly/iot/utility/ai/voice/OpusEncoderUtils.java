@@ -40,7 +40,7 @@ public class OpusEncoderUtils {
 
   private final OpusEncoder encoder;
   private final int bitrate = 24000;
-  private final int complexity = 10;
+  private final int complexity;
   private final int sampleRate;
   private final int channels;
   private final int frameSizeMs;
@@ -56,6 +56,12 @@ public class OpusEncoderUtils {
   }
 
   public OpusEncoderUtils(int sampleRate, int channels, int frameSizeMs, int boundaryFadeMs) {
+    this(sampleRate, channels, frameSizeMs, boundaryFadeMs, 10);
+  }
+
+  public OpusEncoderUtils(int sampleRate, int channels, int frameSizeMs, int boundaryFadeMs,
+      int complexity) {
+    this.complexity = complexity;
     this.sampleRate = sampleRate;
     this.channels = channels;
     this.frameSizeMs = frameSizeMs;

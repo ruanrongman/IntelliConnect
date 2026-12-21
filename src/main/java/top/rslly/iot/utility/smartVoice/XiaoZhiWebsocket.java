@@ -22,6 +22,7 @@ package top.rslly.iot.utility.smartVoice;
 import cn.hutool.core.util.StrUtil;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
+import com.google.common.util.concurrent.Striped;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -30,6 +31,7 @@ import top.rslly.iot.config.WebSocketConfig;
 import top.rslly.iot.services.SafetyServiceImpl;
 import top.rslly.iot.services.agent.OtaXiaozhiServiceImpl;
 import top.rslly.iot.services.thingsModel.ProductServiceImpl;
+import top.rslly.iot.utility.ai.chain.Router;
 import top.rslly.iot.utility.ai.voice.AudioFrameDuration;
 import top.rslly.iot.utility.ai.voice.SlieroVadListener;
 import top.rslly.iot.utility.ai.voice.TTS.Text2audio;
@@ -52,6 +54,7 @@ import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.Lock;
 
 @ServerEndpoint(value = "/xiaozhi/v1/{chatId}", configurator = WebSocketConfig.class)
 @Component
@@ -70,6 +73,8 @@ public class XiaoZhiWebsocket {
   public static final Map<String, Boolean> haveVoice = new ConcurrentHashMap<>();
   private static final ConcurrentHashMap<String, SendContext> sendContexts =
       new ConcurrentHashMap<>();
+  private static final Striped<Lock> sessionLocks = Striped.lock(64);
+  private static final AtomicLong roundSequence = new AtomicLong();
   private static final ExecutorService sendExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
   public enum OutboundMessageType {
@@ -122,7 +127,7 @@ public class XiaoZhiWebsocket {
     private final LinkedBlockingDeque<OutboundMessage> queue = new LinkedBlockingDeque<>();
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final AtomicBoolean workerStarted = new AtomicBoolean(false);
-    private final AtomicLong generation = new AtomicLong(0L);
+    private final AtomicLong generation = new AtomicLong(roundSequence.incrementAndGet());
     private final AtomicLong stopGeneration = new AtomicLong(-1L);
     private final AtomicLong inputRound = new AtomicLong(0L);
     private final AtomicLong claimedInputRound = new AtomicLong(-1L);
@@ -215,20 +220,21 @@ public class XiaoZhiWebsocket {
     }
   }
 
-  private static SendContext getOrCreateSendContext(String chatId) {
-    return sendContexts.computeIfAbsent(chatId, key -> new SendContext());
+  private static SendContext getActiveSendContext(String chatId) {
+    SendContext context = chatId == null ? null : sendContexts.get(chatId);
+    return context != null && !context.closed.get() ? context : null;
   }
 
   public static void initSendContext(String chatId) {
     if (chatId == null) {
       return;
     }
-    SendContext context = getOrCreateSendContext(chatId);
-    context.closed.set(false);
-    context.queue.clear();
-    context.stopGeneration.set(-1L);
-    context.inputRound.set(0L);
-    context.claimedInputRound.set(-1L);
+    SendContext context = new SendContext();
+    SendContext previous = sendContexts.put(chatId, context);
+    if (previous != null) {
+      previous.closed.set(true);
+      previous.queue.clear();
+    }
     startSendWorker(chatId, context);
   }
 
@@ -240,44 +246,59 @@ public class XiaoZhiWebsocket {
     if (context != null) {
       context.closed.set(true);
       context.queue.clear();
-      context.queue.offerLast(OutboundMessage.close(context.generation.get()));
     }
   }
 
   public static long currentGeneration(String chatId) {
-    if (chatId == null) {
-      return 0L;
-    }
-    return getOrCreateSendContext(chatId).generation.get();
+    SendContext context = getActiveSendContext(chatId);
+    return context == null ? 0L : context.generation.get();
   }
 
   public static long nextGeneration(String chatId) {
+    return nextGeneration(chatId, 0L);
+  }
+
+  public static long nextGeneration(String chatId, long inputRound) {
     if (chatId == null) {
       return 0L;
     }
-    SendContext context = getOrCreateSendContext(chatId);
-    context.queue.removeIf(message -> message.type != OutboundMessageType.CONTROL);
-    context.stopGeneration.set(-1L);
+    Lock lock = sessionLocks.get(chatId);
+    lock.lock();
+    try {
+      SendContext context = getActiveSendContext(chatId);
+      if (context == null || inputRound > 0L && context.inputRound.get() != inputRound) {
+        return 0L;
+      }
+      return advanceGeneration(chatId, context);
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  private static long advanceGeneration(String chatId, SendContext context) {
+    long generation = roundSequence.incrementAndGet();
+    context.generation.set(generation);
+    context.queue.removeIf(message -> message.type != OutboundMessageType.CONTROL
+        && message.generation != generation);
     cancelActivePlayback(chatId);
-    return context.generation.incrementAndGet();
+    return generation;
   }
 
   public static boolean isCurrentGeneration(String chatId, long generation) {
-    return generation == currentGeneration(chatId);
+    return generation > 0L && generation == currentGeneration(chatId);
   }
 
   public static long beginInputRound(String chatId) {
-    if (chatId == null) {
-      return 0L;
-    }
-    return getOrCreateSendContext(chatId).inputRound.incrementAndGet();
+    SendContext context = getActiveSendContext(chatId);
+    return context == null ? 0L
+        : context.inputRound.updateAndGet(previous -> roundSequence.incrementAndGet());
   }
 
   public static boolean isCurrentInputRound(String chatId, long inputRound) {
     if (chatId == null || inputRound <= 0L) {
       return false;
     }
-    SendContext context = sendContexts.get(chatId);
+    SendContext context = getActiveSendContext(chatId);
     return context != null && context.inputRound.get() == inputRound;
   }
 
@@ -285,7 +306,10 @@ public class XiaoZhiWebsocket {
     if (chatId == null || inputRound <= 0L) {
       return false;
     }
-    SendContext context = getOrCreateSendContext(chatId);
+    SendContext context = getActiveSendContext(chatId);
+    if (context == null || context.inputRound.get() != inputRound) {
+      return false;
+    }
     while (true) {
       long claimedRound = context.claimedInputRound.get();
       if (claimedRound >= inputRound) {
@@ -353,26 +377,23 @@ public class XiaoZhiWebsocket {
   }
 
   public static void enqueueTtsStop(String chatId, long generation) {
-    if (chatId == null || !isCurrentGeneration(chatId, generation)) {
+    enqueueTtsStop(chatId, generation, false);
+  }
+
+  private static void enqueueTtsStop(String chatId, long generation, boolean interrupted) {
+    SendContext context = getActiveSendContext(chatId);
+    if (context == null || context.generation.get() != generation) {
       return;
     }
-    SendContext context = getOrCreateSendContext(chatId);
-    long markedGeneration = context.stopGeneration.get();
-    if (markedGeneration == generation) {
+    if (context.stopGeneration.getAndAccumulate(generation, Math::max) >= generation) {
       return;
     }
-    if (markedGeneration == -1L) {
-      if (!context.stopGeneration.compareAndSet(-1L, generation)) {
-        if (context.stopGeneration.get() == generation) {
-          return;
-        }
-        context.stopGeneration.set(generation);
-      }
-    } else {
-      context.stopGeneration.set(generation);
-    }
-    enqueue(chatId,
-        OutboundMessage.priorityText("{\"type\":\"tts\",\"state\":\"stop\"}", generation));
+    // Registration closes immediately and legacy clients expect stop ahead of queued prompt text.
+    boolean legacyPrompt = chatId.startsWith("register") && context.queue.stream()
+        .noneMatch(message -> message.type == OutboundMessageType.BINARY);
+    String stop = "{\"type\":\"tts\",\"state\":\"stop\"}";
+    enqueue(chatId, interrupted || legacyPrompt ? OutboundMessage.priorityText(stop, generation)
+        : OutboundMessage.text(stop, generation));
   }
 
   public static void setOutboundFrameDurationMs(String chatId, int frameDurationMs) {
@@ -417,15 +438,41 @@ public class XiaoZhiWebsocket {
     if (chatId == null) {
       return 0L;
     }
-    isAbort.put(chatId, true);
-    haveVoice.put(chatId, false);
-    SendContext context = getOrCreateSendContext(chatId);
-    context.queue.removeIf(message -> message.type != OutboundMessageType.CONTROL);
-    context.stopGeneration.set(-1L);
-    cancelActivePlayback(chatId);
-    long generation = context.generation.incrementAndGet();
-    enqueueTtsStop(chatId, generation);
-    return generation;
+    Lock lock = sessionLocks.get(chatId);
+    lock.lock();
+    try {
+      SendContext context = getActiveSendContext(chatId);
+      if (context == null) {
+        return 0L;
+      }
+      isAbort.put(chatId, true);
+      haveVoice.put(chatId, false);
+      long generation = advanceGeneration(chatId, context);
+      enqueueTtsStop(chatId, generation, true);
+      return generation;
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  public static void finishAudioOutput(String chatId, long generation) {
+    if (chatId == null) {
+      return;
+    }
+    Lock lock = sessionLocks.get(chatId);
+    lock.lock();
+    try {
+      if (!isCurrentGeneration(chatId, generation)) {
+        return;
+      }
+      haveVoice.put(chatId, false);
+      isAbort.put(chatId, false);
+      Router.queueMap.remove(chatId);
+      enqueueTtsStop(chatId, generation);
+      voiceContent.put(chatId, "");
+    } finally {
+      lock.unlock();
+    }
   }
 
   private static void enqueue(String chatId, OutboundMessage message) {
@@ -436,8 +483,8 @@ public class XiaoZhiWebsocket {
     if (session == null || !session.isOpen()) {
       return;
     }
-    SendContext context = getOrCreateSendContext(chatId);
-    if (context.closed.get()) {
+    SendContext context = getActiveSendContext(chatId);
+    if (context == null || context.generation.get() != message.generation) {
       return;
     }
     if (message.priority) {
@@ -455,6 +502,7 @@ public class XiaoZhiWebsocket {
   }
 
   private static void drainSendQueue(String chatId, SendContext context) {
+    Session sendingSession = null;
     try {
       while (true) {
         if (context.closed.get()) {
@@ -475,6 +523,13 @@ public class XiaoZhiWebsocket {
           }
           continue;
         }
+        if (context.closed.get() || sendContexts.get(chatId) != context) {
+          return;
+        }
+        session = clients.get(chatId);
+        if (session == null || !session.isOpen()) {
+          return;
+        }
         if (message.type == OutboundMessageType.CONTROL) {
           session = message.targetSession;
           if (context.closed.get() || clients.get(chatId) != session || !session.isOpen()) {
@@ -483,6 +538,7 @@ public class XiaoZhiWebsocket {
         } else if (message.generation != context.generation.get()) {
           continue;
         }
+        sendingSession = session;
         switch (message.type) {
           case TEXT, CONTROL -> session.getBasicRemote().sendText(message.text);
           case BINARY -> session.getBasicRemote().sendBinary(ByteBuffer.wrap(message.binary));
@@ -494,14 +550,16 @@ public class XiaoZhiWebsocket {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     } catch (IOException | IllegalStateException e) {
-      log.error("WebSocket发送失败，chatId={}, error={}", chatId, e.getMessage());
       context.queue.clear();
-      Session session = clients.get(chatId);
-      if (session != null && session.isOpen()) {
+      if (context.closed.get() || sendContexts.get(chatId) != context
+          || clients.get(chatId) != sendingSession) {
+        log.debug("已断开的WebSocket发送结束，chatId={}", chatId);
+      } else if (sendingSession != null && sendingSession.isOpen()) {
+        log.warn("WebSocket发送失败，chatId={}, error={}", chatId, e.getMessage());
         try {
-          session.close();
+          sendingSession.close();
         } catch (IOException closeError) {
-          log.error("关闭异常会话失败，chatId={}, error={}", chatId, closeError.getMessage());
+          log.debug("关闭异常会话失败，chatId={}, error={}", chatId, closeError.getMessage());
         }
       }
     } finally {
@@ -551,12 +609,10 @@ public class XiaoZhiWebsocket {
         SlieroVadListener listener = new SlieroVadListener();
         listener.init();
         if (!listener.isReady()) {
+          listener.destroy();
           session.getBasicRemote().sendText("VAD初始化失败");
           session.close();
-          clients.remove(this.chatId);
-          isAbort.remove(this.chatId);
-          haveVoice.remove(this.chatId);
-          lastInteractionTimeMap.remove(this.chatId);
+          cleanupCurrentSession(session);
           return;
         }
         vadListenerMap.put(this.chatId, listener);
@@ -565,6 +621,7 @@ public class XiaoZhiWebsocket {
         vadOpusDecoderMap.put(this.chatId, new OpusDecoder(AudioFrameDuration.VAD_SAMPLE_RATE, 1));
         return;
       } catch (Exception e) {
+        cleanupCurrentSession(session);
         log.info("发送失败");
         return;
       }
@@ -601,36 +658,36 @@ public class XiaoZhiWebsocket {
         log.info("发送失败");
       }
     }
-    if (otaXiaozhiService != null && !otaXiaozhiService.findAllByDeviceId(deviceId).isEmpty()) {
-      otaXiaozhiService.updateStatus(deviceId, "connected");
-    }
-    Session oldSession = clients.put(this.chatId, session);
-    if (oldSession != null && oldSession != session) {
-      if (xiaoZhiUtil != null) {
-        xiaoZhiUtil.destroyMcp(this.chatId, oldSession);
-      }
-      closeSession(oldSession, "Replaced by new xiaozhi connection");
-      cleanupSessionResources(this.chatId);
-      log.info("xiaozhi reconnect replaced old session, chatId={}", this.chatId);
-    }
-    initSendContext(this.chatId);
-    isAbort.put(this.chatId, false);
-    haveVoice.put(this.chatId, false);
-    refreshInteractionTime(this.chatId);
+    Session oldSession = null;
+    Lock sessionLock = sessionLocks.get(this.chatId);
+    sessionLock.lock();
     try {
+      if (!session.isOpen()) {
+        return;
+      }
+      oldSession = clients.get(this.chatId);
+      if (oldSession != null && oldSession != session) {
+        cleanupSessionResources(this.chatId);
+      }
+      clients.put(this.chatId, session);
+      initSendContext(this.chatId);
+      isAbort.put(this.chatId, false);
+      haveVoice.put(this.chatId, false);
+      refreshInteractionTime(this.chatId);
       // 为该会话创建独立的VAD监听器实例
       SlieroVadListener listener = new SlieroVadListener();
       listener.init();
       if (!listener.isReady()) {
-        session.getBasicRemote().sendText("VAD初始化失败");
-        session.close();
-        cleanupCurrentSession(session);
-        return;
+        listener.destroy();
+        throw new IllegalStateException("VAD初始化失败");
       }
       vadListenerMap.put(this.chatId, listener);
       opusDecoderMap.put(this.chatId,
           new OpusDecoder(AudioFrameDuration.resolveInboundSampleRate(this.chatId), 1));
       vadOpusDecoderMap.put(this.chatId, new OpusDecoder(AudioFrameDuration.VAD_SAMPLE_RATE, 1));
+      if (otaXiaozhiService != null && !otaXiaozhiService.findAllByDeviceId(deviceId).isEmpty()) {
+        otaXiaozhiService.updateStatus(deviceId, "connected");
+      }
     } catch (Exception e) {
       log.error("初始化VAD会话失败, chatId={}", this.chatId, e);
       try {
@@ -641,6 +698,15 @@ public class XiaoZhiWebsocket {
       }
       cleanupCurrentSession(session);
       return;
+    } finally {
+      sessionLock.unlock();
+      if (oldSession != null && oldSession != session) {
+        if (xiaoZhiUtil != null) {
+          xiaoZhiUtil.destroyMcp(this.chatId, oldSession);
+        }
+        closeSession(oldSession, "Replaced by new xiaozhi connection");
+        log.info("xiaozhi reconnect replaced old session, chatId={}", this.chatId);
+      }
     }
     log.info("header{}", token);
   }
@@ -650,8 +716,9 @@ public class XiaoZhiWebsocket {
    */
   @OnClose
   public void onClose(Session session) {
-    log.info("close");
-    cleanupCurrentSession(session);
+    if (cleanupCurrentSession(session)) {
+      log.info("WebSocket关闭，chatId={}", chatId);
+    }
   }
 
   /**
@@ -858,44 +925,61 @@ public class XiaoZhiWebsocket {
 
   @OnError
   public void onError(Session session, Throwable error) {
-    cleanupCurrentSession(session);
-    log.error("Error in onError: {}", error.getMessage());
-  }
-
-  private void cleanupCurrentSession(Session closedSession) {
-    if (chatId == null) {
-      return;
-    }
-    Session sessionToRemove = closedSession != null ? closedSession : clients.get(chatId);
-    boolean removed = clients.remove(chatId, sessionToRemove);
-    if (xiaoZhiUtil != null && sessionToRemove != null) {
-      xiaoZhiUtil.destroyMcp(chatId, sessionToRemove);
-    }
-    if (!removed) {
-      return;
-    }
-    if (sessionToRemove != null) {
-      String deviceId = getDeviceId(sessionToRemove);
-      if (otaXiaozhiService != null && deviceId != null
-          && !otaXiaozhiService.findAllByDeviceId(deviceId).isEmpty()) {
-        otaXiaozhiService.updateStatus(deviceId, "disconnected");
+    if (cleanupCurrentSession(session)) {
+      if (error instanceof IOException) {
+        log.warn("WebSocket连接异常关闭，chatId={}, error={}", chatId, error.toString());
+      } else {
+        log.error("WebSocket连接异常，chatId={}", chatId, error);
       }
     }
-    cleanupSessionResources(chatId);
+  }
+
+  private boolean cleanupCurrentSession(Session closedSession) {
+    if (chatId == null) {
+      return false;
+    }
+    Session sessionToRemove = closedSession != null ? closedSession : clients.get(chatId);
+    if (sessionToRemove == null) {
+      return false;
+    }
+    Lock sessionLock = sessionLocks.get(chatId);
+    sessionLock.lock();
+    try {
+      boolean removed = clients.remove(chatId, sessionToRemove);
+      if (removed) {
+        cleanupSessionResources(chatId);
+      }
+      if (xiaoZhiUtil != null) {
+        try {
+          xiaoZhiUtil.destroyMcp(chatId, sessionToRemove);
+        } catch (RuntimeException e) {
+          log.warn("清理MCP会话失败，chatId={}", chatId, e);
+        }
+      }
+      if (removed) {
+        String deviceId = (String) sessionToRemove.getUserProperties().get("Device-Id");
+        try {
+          if (otaXiaozhiService != null && StrUtil.isNotBlank(deviceId)
+              && !otaXiaozhiService.findAllByDeviceId(deviceId).isEmpty()) {
+            otaXiaozhiService.updateStatus(deviceId, "disconnected");
+          }
+        } catch (RuntimeException e) {
+          log.warn("更新设备断开状态失败，chatId={}", chatId, e);
+        }
+      }
+      return removed;
+    } finally {
+      sessionLock.unlock();
+    }
   }
 
   private static void cleanupSessionResources(String chatId) {
     if (chatId == null) {
       return;
     }
-    SlieroVadListener listener = vadListenerMap.remove(chatId);
-    if (listener != null) {
-      listener.destroy();
-    }
-    if (xiaoZhiUtil != null) {
-      xiaoZhiUtil.cancelStreamingAsr(chatId);
-    }
+    closeSendContext(chatId);
     cancelActivePlayback(chatId);
+    SlieroVadListener listener = vadListenerMap.remove(chatId);
     isAbort.remove(chatId);
     haveVoice.remove(chatId);
     pcmVadBuffer.remove(chatId);
@@ -907,7 +991,20 @@ public class XiaoZhiWebsocket {
     outboundSampleRateMap.remove(chatId);
     voiceContent.remove(chatId);
     lastInteractionTimeMap.remove(chatId);
-    closeSendContext(chatId);
+    if (listener != null) {
+      try {
+        listener.destroy();
+      } catch (RuntimeException e) {
+        log.warn("释放VAD资源失败，chatId={}", chatId, e);
+      }
+    }
+    if (xiaoZhiUtil != null) {
+      try {
+        xiaoZhiUtil.cancelStreamingAsr(chatId);
+      } catch (RuntimeException e) {
+        log.warn("取消ASR会话失败，chatId={}", chatId, e);
+      }
+    }
   }
 
   private void closeSession(Session session, String reason) {
@@ -1120,32 +1217,56 @@ public class XiaoZhiWebsocket {
     cancelActivePlayback(chatId);
   }
 
+  public static PlaybackSession registerPlayback(String chatId, Session session,
+      BlockingQueue<byte[]> audioQueue, long generation) {
+    if (chatId == null || session == null) {
+      return null;
+    }
+    Lock lock = sessionLocks.get(chatId);
+    lock.lock();
+    try {
+      if (clients.get(chatId) != session || !session.isOpen()
+          || !isCurrentGeneration(chatId, generation)) {
+        return null;
+      }
+      cancelActivePlayback(chatId);
+      PlaybackSession playback =
+          new PlaybackSession(Thread.currentThread(), audioQueue, generation);
+      activePlayback.put(chatId, playback);
+      return playback;
+    } finally {
+      lock.unlock();
+    }
+  }
+
   /**
-   * Cancel active playback for the given chatId to prevent audio overlap.
-   *
-   * Strategy: 1. Mark as cancelled and clear the audio queue immediately 2. Wait a short time
-   * (40ms) for the playback thread to exit naturally 3. Don't force interrupt because that would
-   * interrupt the entire caller thread (e.g. MusicPlayer) causing unexpected side effects like
-   * connection close
-   *
-   * Why 40ms? - The playback thread checks cancellation every ~20ms, so 40ms is enough for it to
-   * detect and exit, and 40ms wait is not noticeable to users.
-   *
-   * This balances: - No audio overlap: Old playback exits before new playback starts - No卡顿: Only
-   * 40ms wait, not noticeable - No side effects: No forced interrupt, MusicPlayer works correctly
+   * Signal playback cancellation without interrupting its caller or overlapping the next output.
    */
   public static void cancelActivePlayback(String chatId) {
-    PlaybackSession session = activePlayback.remove(chatId);
+    cancelPlayback(chatId, activePlayback.remove(chatId));
+  }
+
+  public static void cancelActivePlayback(String chatId, long generation) {
+    PlaybackSession session = activePlayback.get(chatId);
+    if (session != null && session.generation == generation
+        && activePlayback.remove(chatId, session)) {
+      cancelPlayback(chatId, session);
+    }
+  }
+
+  private static void cancelPlayback(String chatId, PlaybackSession session) {
     if (session != null) {
       log.debug("Cancelling active playback for chatId: {}", chatId);
       session.isCancelled.set(true);
       if (session.audioQueue != null) {
         session.audioQueue.clear();
+        session.audioQueue.offer(new byte[0]);
       }
       // Wait a short time for the thread to exit on its own
       // 40ms is enough because playback checks every ~20ms, not noticeable to users
       // Don't interrupt - it would break the caller thread causing connection close
-      if (session.playbackThread != null && session.playbackThread.isAlive()) {
+      if (session.playbackThread != null && session.playbackThread != Thread.currentThread()
+          && session.playbackThread.isAlive()) {
         try {
           session.playbackThread.join(40);
         } catch (InterruptedException e) {

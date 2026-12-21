@@ -52,12 +52,14 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 @Component
 @Slf4j
 public class Text2audio implements TtsService {
   private static final String QWEN_MODEL = "qwen-audio-3.1-tts-flash";
+  private static final long CANCELLATION_CHECK_INTERVAL_MS = 100L;
   private static final Set<String> QWEN_LANGUAGE_HINTS =
       Set.of("zh", "en", "fr", "de", "ja", "ko", "ru", "pt", "th", "id", "vi", "es", "it", "ms",
           "ar");
@@ -78,6 +80,8 @@ public class Text2audio implements TtsService {
   private long readTimeoutSeconds;
   private int boundaryFadeMs;
   @Autowired
+  private TtsOpusConfig opusConfig = TtsOpusConfig.DEFAULT;
+  @Autowired
   private ProductRoleServiceImpl productRoleService;
 
   static class ReactCallback extends ResultCallback<SpeechSynthesisResult> {
@@ -95,13 +99,12 @@ public class Text2audio implements TtsService {
     }
 
     ReactCallback(int sampleRate, int frameDurationMs, Consumer<byte[]> onChunk) {
-      this(sampleRate, frameDurationMs, 0, onChunk);
+      this(TtsOpusConfig.DEFAULT.createEncoder(sampleRate, frameDurationMs, 0), onChunk);
     }
 
-    ReactCallback(int sampleRate, int frameDurationMs, int boundaryFadeMs,
-        Consumer<byte[]> onChunk) {
+    ReactCallback(OpusEncoderUtils encoder, Consumer<byte[]> onChunk) {
       this.onChunk = onChunk;
-      this.encoder = new OpusEncoderUtils(sampleRate, 1, frameDurationMs, boundaryFadeMs);
+      this.encoder = encoder;
     }
 
     @Override
@@ -334,9 +337,9 @@ public class Text2audio implements TtsService {
           });
       return;
     }
-    ReactCallback callback = new ReactCallback(
+    ReactCallback callback = new ReactCallback(opusConfig.createEncoder(
         AudioFrameDuration.resolveOutboundSampleRate(chatId),
-        AudioFrameDuration.resolveOutboundFrameDurationMs(chatId), boundaryFadeMs, ignored -> {
+        AudioFrameDuration.resolveOutboundFrameDurationMs(chatId), boundaryFadeMs), ignored -> {
         });
     ResolvedVoice resolvedVoice = resolveVoice(voice);
     SpeechSynthesisParam localParam = SpeechSynthesisParam.builder()
@@ -375,20 +378,42 @@ public class Text2audio implements TtsService {
   @Override
   public boolean streamTextAudio(String chatId, String text, Float pitch, Float speed,
       String voice, Consumer<byte[]> onChunk) {
+    return streamTextAudio(chatId, text, pitch, speed, voice, () -> true, onChunk);
+  }
+
+  @Override
+  public boolean streamTextAudio(String chatId, String text, Float pitch, Float speed,
+      String voice, BooleanSupplier isActive, Consumer<byte[]> onChunk) {
     return streamTextAudio(chatId, text, pitch, speed, voice,
         AudioFrameDuration.resolveOutboundSampleRate(chatId),
-        AudioFrameDuration.resolveOutboundFrameDurationMs(chatId), onChunk);
+        AudioFrameDuration.resolveOutboundFrameDurationMs(chatId), isActive, onChunk);
   }
 
   @Override
   public boolean streamTextAudio(String chatId, String text, Float pitch, Float speed,
       String voice, int sampleRate, int frameDurationMs, Consumer<byte[]> onChunk) {
+    return streamTextAudio(chatId, text, pitch, speed, voice, sampleRate, frameDurationMs,
+        () -> true, onChunk);
+  }
+
+  private boolean streamTextAudio(String chatId, String text, Float pitch, Float speed,
+      String voice, int sampleRate, int frameDurationMs, BooleanSupplier isActive,
+      Consumer<byte[]> onChunk) {
+    if (!isActive.getAsBoolean()) {
+      return false;
+    }
+    Consumer<byte[]> activeConsumer = packet -> {
+      if (isActive.getAsBoolean()) {
+        onChunk.accept(packet);
+      }
+    };
     if (isQwenVoice(voice)) {
       return streamQwenAudio(chatId, text, pitch, speed, voice, sampleRate, frameDurationMs,
-          onChunk);
+          isActive, activeConsumer);
     }
     ReactCallback callback =
-        new ReactCallback(sampleRate, frameDurationMs, boundaryFadeMs, onChunk);
+        new ReactCallback(opusConfig.createEncoder(sampleRate, frameDurationMs, boundaryFadeMs),
+            activeConsumer);
     try {
       ResolvedVoice resolvedVoice = resolveVoice(voice);
       // 创建线程安全的参数副本
@@ -402,18 +427,37 @@ public class Text2audio implements TtsService {
           .build();
       SpeechSynthesizer synthesizer = new SpeechSynthesizer(localParam, callback, null,
           connectionOptions);
-      acquireDashScopeTts("streamTextAudio", chatId, text);
+      if (!acquireDashScopeTts("streamTextAudio", chatId, text, isActive)) {
+        return false;
+      }
       try {
+        if (!isActive.getAsBoolean()) {
+          return false;
+        }
         synthesizer.call(text);
-        callback.waitForComplete();
+        if (!awaitSynthesis(callback, isActive)) {
+          callback.cancel();
+          if (synthesizer.getDuplexApi() != null) {
+            synthesizer.getDuplexApi().cancel();
+          } else {
+            synthesizer.streamingCancel();
+          }
+          if (isActive.getAsBoolean()) {
+            log.warn("TTS合成等待超时，chatId={}", chatId);
+          }
+          return false;
+        }
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
         callback.cancel();
+        if (synthesizer.getDuplexApi() != null) {
+          synthesizer.getDuplexApi().cancel();
+        }
         return false;
       } finally {
         ttsSemaphore.release();
       }
-      if (callback.cancelled) {
+      if (callback.cancelled || !isActive.getAsBoolean()) {
         return false;
       }
       if (!callback.hasAudio()) {
@@ -425,18 +469,29 @@ public class Text2audio implements TtsService {
     } catch (InterruptedException e) {
       callback.cancel();
       Thread.currentThread().interrupt();
-      log.error("等待DashScope TTS并发许可被中断: chatId={}", chatId);
+      log.debug("等待DashScope TTS并发许可被中断: chatId={}", chatId);
     } catch (Exception e) {
       callback.cancel();
-      log.error("streamTextAudio error{}", e.getMessage());
+      if (isActive.getAsBoolean()) {
+        log.error("streamTextAudio error{}", e.getMessage());
+      } else {
+        log.debug("DashScope TTS已取消，chatId={}", chatId, e);
+      }
     }
     return false;
   }
 
   private boolean streamQwenAudio(String chatId, String text, Float pitch, Float speed,
       String voice, int sampleRate, int frameDurationMs, Consumer<byte[]> onChunk) {
-    ReactCallback pcmCallback = new ReactCallback(sampleRate, frameDurationMs, boundaryFadeMs,
-        onChunk);
+    return streamQwenAudio(chatId, text, pitch, speed, voice, sampleRate, frameDurationMs,
+        () -> true, onChunk);
+  }
+
+  private boolean streamQwenAudio(String chatId, String text, Float pitch, Float speed,
+      String voice, int sampleRate, int frameDurationMs, BooleanSupplier isActive,
+      Consumer<byte[]> onChunk) {
+    ReactCallback pcmCallback = new ReactCallback(
+        opusConfig.createEncoder(sampleRate, frameDurationMs, boundaryFadeMs), onChunk);
     try {
       HttpSpeechSynthesisParam request = qwenRequest(text, voice)
           .format("pcm")
@@ -444,13 +499,18 @@ public class Text2audio implements TtsService {
           .rate(speed)
           .pitch(pitch)
           .build();
-      acquireDashScopeTts("streamQwenAudio", chatId, text);
+      if (!acquireDashScopeTts("streamQwenAudio", chatId, text, isActive)) {
+        return false;
+      }
       try {
+        if (!isActive.getAsBoolean()) {
+          return false;
+        }
         new HttpSpeechSynthesizer().streamCall(request,
             new ResultCallback<HttpSpeechSynthesisResult>() {
               @Override
               public void onEvent(HttpSpeechSynthesisResult result) {
-                if (result.hasAudioData()) {
+                if (isActive.getAsBoolean() && result.hasAudioData()) {
                   pcmCallback.acceptPcm(result.getAudioData());
                 }
               }
@@ -462,7 +522,11 @@ public class Text2audio implements TtsService {
 
               @Override
               public void onError(Exception error) {
-                pcmCallback.onError(error);
+                if (isActive.getAsBoolean()) {
+                  pcmCallback.onError(error);
+                } else {
+                  pcmCallback.cancel();
+                }
               }
             });
         if (!pcmCallback.latch.await(Math.max(1, readTimeoutSeconds), TimeUnit.SECONDS)) {
@@ -472,14 +536,18 @@ public class Text2audio implements TtsService {
       } finally {
         ttsSemaphore.release();
       }
-      return pcmCallback.hasAudio();
+      return isActive.getAsBoolean() && pcmCallback.hasAudio();
     } catch (InterruptedException error) {
       pcmCallback.cancel();
       Thread.currentThread().interrupt();
       return false;
     } catch (Exception error) {
       pcmCallback.cancel();
-      log.error("Qwen-Audio TTS合成失败: chatId={}, error={}", chatId, error.getMessage(), error);
+      if (isActive.getAsBoolean()) {
+        log.error("Qwen-Audio TTS合成失败: chatId={}, error={}", chatId, error.getMessage(), error);
+      } else {
+        log.debug("Qwen-Audio TTS已取消，chatId={}", chatId, error);
+      }
       return false;
     }
   }
@@ -556,19 +624,53 @@ public class Text2audio implements TtsService {
     return new QwenVoice(hint, voice);
   }
 
-  private void acquireDashScopeTts(String scene, String chatId, String text)
+  private boolean awaitSynthesis(ReactCallback callback, BooleanSupplier isActive)
+      throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(Math.max(1, readTimeoutSeconds));
+    while (callback.latch.getCount() != 0L) {
+      if (!isActive.getAsBoolean()) {
+        return false;
+      }
+      long remaining = deadline - System.nanoTime();
+      if (remaining <= 0L) {
+        return false;
+      }
+      callback.latch.await(Math.min(remaining,
+          TimeUnit.MILLISECONDS.toNanos(CANCELLATION_CHECK_INTERVAL_MS)), TimeUnit.NANOSECONDS);
+    }
+    return true;
+  }
+
+  private boolean acquireDashScopeTts(String scene, String chatId, String text,
+      BooleanSupplier isActive)
       throws InterruptedException {
     long waitStartNs = System.nanoTime();
-    boolean acquired = ttsSemaphore.tryAcquire(dashscopeAcquireTimeoutMs, TimeUnit.MILLISECONDS);
-    if (!acquired) {
-      long waitMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - waitStartNs);
-      log.warn(
-          "DashScope TTS本地并发闸门已满: scene={}, chatId={}, maxConcurrent={}, "
-              + "acquireTimeoutMs={}, waitedMs={}, textLength={}, text={}",
-          scene, chatId, dashscopeMaxConcurrent, dashscopeAcquireTimeoutMs, waitMs,
-          text == null ? 0 : text.length(), abbreviate(text));
-      throw new IllegalStateException("DashScope TTS local concurrency gate timeout");
+    long deadline = waitStartNs + TimeUnit.MILLISECONDS.toNanos(dashscopeAcquireTimeoutMs);
+    long remaining;
+    do {
+      if (!isActive.getAsBoolean()) {
+        return false;
+      }
+      remaining = Math.max(0L, deadline - System.nanoTime());
+      if (ttsSemaphore.tryAcquire(Math.min(remaining,
+          TimeUnit.MILLISECONDS.toNanos(CANCELLATION_CHECK_INTERVAL_MS)), TimeUnit.NANOSECONDS)) {
+        if (isActive.getAsBoolean()) {
+          return true;
+        }
+        ttsSemaphore.release();
+        return false;
+      }
+    } while (remaining > 0L && System.nanoTime() < deadline);
+    if (!isActive.getAsBoolean()) {
+      return false;
     }
+    long waitMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - waitStartNs);
+    log.warn(
+        "DashScope TTS本地并发闸门已满: scene={}, chatId={}, maxConcurrent={}, "
+            + "acquireTimeoutMs={}, waitedMs={}, textLength={}, text={}",
+        scene, chatId, dashscopeMaxConcurrent, dashscopeAcquireTimeoutMs, waitMs,
+        text == null ? 0 : text.length(), abbreviate(text));
+    throw new IllegalStateException("DashScope TTS local concurrency gate timeout");
   }
 
   private String abbreviate(String text) {

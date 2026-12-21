@@ -35,6 +35,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 @Slf4j
@@ -52,7 +53,7 @@ public class AudioUtils {
       if (shouldCancel.getAsBoolean()) {
         return new PreBufferResult(frames, false, true);
       }
-      byte[] frame = queue.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS);
+      byte[] frame = queue.poll(100, TimeUnit.MILLISECONDS);
       if (frame == null) {
         break;
       }
@@ -226,19 +227,12 @@ public class AudioUtils {
       BlockingQueue<byte[]> queue, long generation) {
     XiaoZhiWebsocket.PlaybackSession playbackSession = null;
     try {
-      if (session == null || !session.isOpen()) {
-        log.warn("WebSocket session is null or closed for chatId: {}", chatId);
+      playbackSession = XiaoZhiWebsocket.registerPlayback(chatId, session, queue, generation);
+      if (playbackSession == null) {
+        log.debug("WebSocket播放已取消，chatId={}", chatId);
         queue.clear();
         return;
       }
-
-      // Cancel any existing playback before starting new one
-      XiaoZhiWebsocket.cancelActivePlayback(chatId);
-
-      // Register this playback as the active one
-      playbackSession = new XiaoZhiWebsocket.PlaybackSession(
-          Thread.currentThread(), queue, generation);
-      XiaoZhiWebsocket.activePlayback.put(chatId, playbackSession);
 
       int frameDurationMs = AudioFrameDuration.resolveOutboundFrameDurationMs(chatId);
       XiaoZhiWebsocket.PlaybackSession currentPlayback = playbackSession;
@@ -284,7 +278,7 @@ public class AudioUtils {
         }
 
         // 修改：take() -> poll()，避免无限阻塞
-        byte[] opusPacket = queue.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS);
+        byte[] opusPacket = queue.poll(100, TimeUnit.MILLISECONDS);
         if (opusPacket == null) {
           // 超时，继续检查打断状态
           continue;
@@ -308,10 +302,7 @@ public class AudioUtils {
             queue.clear();
             return;
           }
-          long sleepMs = Math.min(delayNs / 1_000_000L, 20);
-          if (sleepMs > 0) {
-            Thread.sleep(sleepMs);
-          }
+          TimeUnit.NANOSECONDS.sleep(Math.min(delayNs, TimeUnit.MILLISECONDS.toNanos(20)));
           delayNs = expectedTimeNs - System.nanoTime();
         }
 

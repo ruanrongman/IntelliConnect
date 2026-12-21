@@ -22,6 +22,8 @@ package top.rslly.iot.utility.smartVoice;
 import cn.hutool.captcha.generator.RandomGenerator;
 import com.alibaba.druid.sql.visitor.functions.Char;
 import com.alibaba.fastjson.JSONObject;
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,6 +46,7 @@ import top.rslly.iot.utility.ai.voice.ASR.StreamingAsrService;
 import top.rslly.iot.utility.ai.voice.ASR.StreamingAsrSession;
 import top.rslly.iot.utility.ai.voice.AudioFrameDuration;
 import top.rslly.iot.utility.ai.voice.AudioUtils;
+import top.rslly.iot.utility.ai.voice.TTS.TtsOpusConfig;
 import top.rslly.iot.utility.ai.voice.TTS.TtsServiceFactory;
 import top.rslly.iot.utility.ai.voice.concentus.OpusDecoder;
 
@@ -61,6 +64,7 @@ import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 
 @Component
@@ -70,6 +74,8 @@ public class XiaoZhiUtil {
   private AsrServiceFactory asrServiceFactory;
   @Autowired
   private TtsServiceFactory ttsServiceFactory;
+  @Autowired
+  private TtsOpusConfig opusConfig = TtsOpusConfig.DEFAULT;
   @Autowired
   private EmotionToolAsync emotionToolAsync;
   @Autowired
@@ -100,7 +106,9 @@ public class XiaoZhiUtil {
   private long ttsCacheExpireTime;
   private final ExecutorService routerExecutor = Executors.newVirtualThreadPerTaskExecutor();
   private final ExecutorService streamingAsrExecutor = Executors.newVirtualThreadPerTaskExecutor();
-  private final ConcurrentHashMap<String, Object> ttsCacheLocks = new ConcurrentHashMap<>();
+  // Holders and waiters keep the same lock alive until the last user leaves the cache key.
+  private final Cache<String, ReentrantLock> ttsCacheLocks = CacheBuilder.newBuilder()
+      .weakValues().build();
   private final ConcurrentHashMap<String, StreamingAsrState> streamingAsrStates =
       new ConcurrentHashMap<>();
 
@@ -120,34 +128,30 @@ public class XiaoZhiUtil {
   }
 
   private record TtsPlaybackTask(TtsPlaybackType type, String content,
-      BlockingQueue<byte[]> audioQueue, Thread synthesisThread, AtomicBoolean cancelled,
+      BlockingQueue<byte[]> audioQueue, AtomicBoolean cancelled,
       TtsPrefetchWindow.Permit prefetchPermit) {
     private static TtsPlaybackTask audio(String text, BlockingQueue<byte[]> audioQueue,
-        Thread synthesisThread, AtomicBoolean cancelled,
-        TtsPrefetchWindow.Permit prefetchPermit) {
-      return new TtsPlaybackTask(TtsPlaybackType.AUDIO, text, audioQueue, synthesisThread,
-          cancelled, prefetchPermit);
+        AtomicBoolean cancelled, TtsPrefetchWindow.Permit prefetchPermit) {
+      return new TtsPlaybackTask(TtsPlaybackType.AUDIO, text, audioQueue, cancelled, prefetchPermit);
     }
 
     private static TtsPlaybackTask text(String text) {
-      return new TtsPlaybackTask(TtsPlaybackType.TEXT, text, null, null, null, null);
+      return new TtsPlaybackTask(TtsPlaybackType.TEXT, text, null, null, null);
     }
 
     private static TtsPlaybackTask base(String message) {
-      return new TtsPlaybackTask(TtsPlaybackType.BASE, message, null, null, null, null);
+      return new TtsPlaybackTask(TtsPlaybackType.BASE, message, null, null, null);
     }
 
     private static TtsPlaybackTask end() {
-      return new TtsPlaybackTask(TtsPlaybackType.END, null, null, null, null, null);
+      return new TtsPlaybackTask(TtsPlaybackType.END, null, null, null, null);
     }
 
     private void cancelSynthesis() {
       if (cancelled != null) {
         cancelled.set(true);
       }
-      if (synthesisThread != null && synthesisThread.isAlive()) {
-        synthesisThread.interrupt();
-      }
+      // Let the synthesis worker finish an in-progress JDBC/Redis operation before stopping.
       if (audioQueue != null) {
         audioQueue.clear();
         audioQueue.offer(new byte[0]);
@@ -567,11 +571,7 @@ public class XiaoZhiUtil {
   }
 
   private void clearAudioHandlers(String chatId, long generation) {
-    XiaoZhiWebsocket.haveVoice.put(chatId, false);
-    XiaoZhiWebsocket.isAbort.put(chatId, false);
-    Router.queueMap.remove(chatId);
-    this.sendEndMsg(chatId, generation);
-    XiaoZhiWebsocket.voiceContent.put(chatId, "");
+    XiaoZhiWebsocket.finishAudioOutput(chatId, generation);
   }
 
   /**
@@ -604,6 +604,7 @@ public class XiaoZhiUtil {
         : ttsServiceFactory.getCacheFingerprint(productId);
     return getShortHash(text + "|sr=" + AudioFrameDuration.resolveOutboundSampleRate(chatId)
         + "|fd=" + AudioFrameDuration.resolveOutboundFrameDurationMs(chatId)
+        + "|complexity=" + opusConfig.getComplexity()
         + "|voice=" + voiceFingerprint, 16);
   }
 
@@ -620,8 +621,7 @@ public class XiaoZhiUtil {
     AtomicBoolean cancelled = new AtomicBoolean();
     Thread synthesisThread = Thread.ofVirtual().unstarted(
         () -> asyncTTS(chatId, src, productId, generation, cancelled, audioQueue));
-    TtsPlaybackTask task = TtsPlaybackTask.audio(src, audioQueue, synthesisThread, cancelled,
-        permit);
+    TtsPlaybackTask task = TtsPlaybackTask.audio(src, audioQueue, cancelled, permit);
     boolean queued = false;
     try {
       if (!isTtsGenerationActive(chatId, generation)) {
@@ -644,8 +644,9 @@ public class XiaoZhiUtil {
    */
   private void asyncTTS(String chatId, String src, int productId, long generation,
       AtomicBoolean cancelled, BlockingQueue<byte[]> audioQueue) {
+    BooleanSupplier isActive = () -> !cancelled.get() && isTtsGenerationActive(chatId, generation);
     try {
-      if (cancelled.get() || !isTtsGenerationActive(chatId, generation)) {
+      if (!isActive.getAsBoolean()) {
         return;
       }
       if (shouldSkipTts(src, skipToolPrefix) || !hasSpeakableContent(src)) {
@@ -653,62 +654,73 @@ public class XiaoZhiUtil {
         return;
       }
       String srcHash = getTtsCacheKey(chatId, src, productId);
-      if (enqueueCachedAudio(srcHash, audioQueue,
-          () -> !cancelled.get() && isTtsGenerationActive(chatId, generation))) {
+      if (enqueueCachedAudio(srcHash, audioQueue, isActive)) {
         return;
       }
 
-      Object textLock = ttsCacheLocks.computeIfAbsent(srcHash, ignored -> new Object());
-      try {
-        synchronized (textLock) {
-          if (enqueueCachedAudio(srcHash, audioQueue,
-              () -> !cancelled.get() && isTtsGenerationActive(chatId, generation))) {
-            return;
-          }
-          if (cancelled.get() || !isTtsGenerationActive(chatId, generation)) {
-            return;
-          }
-
-          List<byte[]> cacheFrames = new ArrayList<>();
-          boolean success = ttsServiceFactory.streamTextAudio(chatId, src, productId, packet -> {
-            if (cancelled.get() || packet == null || packet.length == 0) {
-              return;
-            }
-            cacheFrames.add(packet);
-            if (!cancelled.get() && isTtsGenerationActive(chatId, generation)) {
-              audioQueue.offer(packet);
-            }
-          });
-          if (cancelled.get() || !isTtsGenerationActive(chatId, generation)) {
-            return;
-          }
-          if (!success || cacheFrames.isEmpty()) {
-            log.warn("TTS结果为空，退化为文本输出: chatId={}, text={}", chatId, src);
-            return;
-          }
-
-          List<byte[]> completeCache = new ArrayList<>(cacheFrames);
-          completeCache.add(new byte[0]);
-          bytesRedisTemplate.opsForList().leftPushAll(srcHash, completeCache);
-          bytesRedisTemplate.expire(srcHash, ttsCacheExpireTime, TimeUnit.MILLISECONDS);
+      ReentrantLock textLock = ttsCacheLocks.get(srcHash, ReentrantLock::new);
+      while (!textLock.tryLock(100, TimeUnit.MILLISECONDS)) {
+        if (!isActive.getAsBoolean()) {
+          return;
         }
-      } finally {
-        ttsCacheLocks.remove(srcHash, textLock);
       }
+      try {
+        if (enqueueCachedAudio(srcHash, audioQueue, isActive)) {
+          return;
+        }
+        if (!isActive.getAsBoolean()) {
+          return;
+        }
+
+        List<byte[]> cacheFrames = new ArrayList<>();
+        boolean success = ttsServiceFactory.streamTextAudio(chatId, src, productId, isActive,
+            packet -> {
+              if (!isActive.getAsBoolean() || packet == null || packet.length == 0) {
+                return;
+              }
+              cacheFrames.add(packet);
+              audioQueue.offer(packet);
+            });
+        if (!isActive.getAsBoolean()) {
+          return;
+        }
+        if (!success || cacheFrames.isEmpty()) {
+          log.warn("TTS结果为空，退化为文本输出: chatId={}, text={}", chatId, src);
+          return;
+        }
+
+        List<byte[]> completeCache = new ArrayList<>(cacheFrames);
+        completeCache.add(new byte[0]);
+        bytesRedisTemplate.opsForList().leftPushAll(srcHash, completeCache);
+        bytesRedisTemplate.expire(srcHash, ttsCacheExpireTime, TimeUnit.MILLISECONDS);
+      } finally {
+        textLock.unlock();
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
     } catch (Exception e) {
-      log.error("异步TTS缓存失败: chatId={}, text={}, error={}", chatId, src, e.getMessage(), e);
+      if (isActive.getAsBoolean()) {
+        log.error("异步TTS缓存失败: chatId={}, text={}, error={}", chatId, src, e.getMessage(), e);
+      } else {
+        log.debug("TTS任务已取消，chatId={}", chatId, e);
+      }
     } finally {
       audioQueue.offer(new byte[0]);
     }
   }
 
   private boolean isTtsGenerationActive(String chatId, long generation) {
-    return XiaoZhiWebsocket.isCurrentGeneration(chatId, generation)
+    Session session = XiaoZhiWebsocket.clients.get(chatId);
+    return session != null && session.isOpen()
+        && XiaoZhiWebsocket.isCurrentGeneration(chatId, generation)
         && !XiaoZhiWebsocket.isAbort.getOrDefault(chatId, false);
   }
 
   private boolean enqueueCachedAudio(String srcHash, BlockingQueue<byte[]> audioQueue,
       BooleanSupplier isActive) {
+    if (!isActive.getAsBoolean()) {
+      return true;
+    }
     List<byte[]> cachedFrames = bytesRedisTemplate.opsForList().range(srcHash, 0, -1);
     if (cachedFrames == null || cachedFrames.isEmpty()) {
       return false;
@@ -734,10 +746,12 @@ public class XiaoZhiUtil {
    */
   private void streamRspResultHandler(String chatId, long generation,
       BlockingQueue<TtsPlaybackTask> playbackTasks) {
-    redisStateTemplate.opsForHash().put(chatId + "_state", STREAM_RESULT_HANDLER_FLAG, true);
     try {
-      while (XiaoZhiWebsocket.isCurrentGeneration(chatId, generation)
-          && !XiaoZhiWebsocket.isAbort.getOrDefault(chatId, false)) {
+      if (!isTtsGenerationActive(chatId, generation)) {
+        return;
+      }
+      redisStateTemplate.opsForHash().put(chatId + "_state", STREAM_RESULT_HANDLER_FLAG, true);
+      while (isTtsGenerationActive(chatId, generation)) {
         TtsPlaybackTask task = playbackTasks.poll(100, TimeUnit.MILLISECONDS);
         if (task == null) {
           continue;
@@ -768,7 +782,10 @@ public class XiaoZhiUtil {
       log.error("结果处理线程出错", e);
     } finally {
       clearPendingPlaybackTasks(playbackTasks);
-      redisStateTemplate.opsForHash().put(chatId + "_state", STREAM_RESULT_HANDLER_FLAG, false);
+      if (XiaoZhiWebsocket.isCurrentGeneration(chatId, generation)
+          || XiaoZhiWebsocket.currentGeneration(chatId) == 0L) {
+        redisStateTemplate.opsForHash().put(chatId + "_state", STREAM_RESULT_HANDLER_FLAG, false);
+      }
     }
   }
 
@@ -782,6 +799,26 @@ public class XiaoZhiUtil {
     }
   }
 
+  private void clearAbandonedResponseQueue(String chatId, Queue<String> responseQueue,
+      CompletableFuture<String> response) {
+    Runnable clearQueue = () -> {
+      if (responseQueue != null) {
+        Router.queueMap.remove(chatId, responseQueue);
+      } else if (XiaoZhiWebsocket.currentGeneration(chatId) == 0L) {
+        Queue<String> queue = Router.queueMap.get(chatId);
+        if (queue != null && XiaoZhiWebsocket.currentGeneration(chatId) == 0L) {
+          Router.queueMap.remove(chatId, queue);
+        }
+      }
+    };
+    // The model may still be returning tool results or persisting history for this turn.
+    if (response == null) {
+      clearQueue.run();
+    } else {
+      response.whenComplete((result, error) -> clearQueue.run());
+    }
+  }
+
   /**
    * 流式返回的处理方法
    * 
@@ -792,7 +829,15 @@ public class XiaoZhiUtil {
    */
   private void handlerStreamRsp(String chatId, int productId, boolean isManual,
       CompletableFuture<String> res, long generation) throws InterruptedException {
+    if (!isTtsGenerationActive(chatId, generation)) {
+      clearAbandonedResponseQueue(chatId, null, res);
+      return;
+    }
     clearRedisCache(chatId);
+    if (!isTtsGenerationActive(chatId, generation)) {
+      clearAbandonedResponseQueue(chatId, null, res);
+      return;
+    }
     String voiceContent = XiaoZhiWebsocket.voiceContent.get(chatId);
     Map<String, Object> emotionMessage = new HashMap<>();
     emotionMessage.put("chatId", chatId);
@@ -807,13 +852,22 @@ public class XiaoZhiUtil {
     TtsPrefetchWindow prefetchWindow = new TtsPrefetchWindow();
     Thread playbackThread = Thread.ofVirtual().start(
         () -> streamRspResultHandler(chatId, generation, playbackTasks));
+    Queue<String> responseQueue = null;
     try {
-      while (res != null && !res.isDone() ||
-          Router.queueMap.containsKey(chatId) && !Router.queueMap.get(chatId).isEmpty()) {
-        if (!XiaoZhiWebsocket.isCurrentGeneration(chatId, generation)) {
+      while (true) {
+        if (!isTtsGenerationActive(chatId, generation)) {
           break;
         }
         Queue<String> queue = Router.queueMap.get(chatId);
+        if (!isTtsGenerationActive(chatId, generation)) {
+          break;
+        }
+        if (queue != null) {
+          responseQueue = queue;
+        }
+        if ((res == null || res.isDone()) && (queue == null || queue.isEmpty())) {
+          break;
+        }
         if (queue == null || queue.isEmpty()) {
           Thread.sleep(10);
           continue;
@@ -833,12 +887,6 @@ public class XiaoZhiUtil {
           } catch (Exception e) {
             log.error("处理表情响应出错：{}", e.getMessage());
           }
-        }
-        // 处理终止
-        if (XiaoZhiWebsocket.isAbort.getOrDefault(chatId, false)) {
-          XiaoZhiWebsocket.haveVoice.put(chatId, false);
-          Router.queueMap.remove(chatId);
-          break;
         }
         // SSE元素处理
         String element = queue.poll();
@@ -898,11 +946,19 @@ public class XiaoZhiUtil {
         playbackThread.join();
       } finally {
         if (playbackThread.isAlive()) {
-          playbackThread.interrupt();
           clearPendingPlaybackTasks(playbackTasks);
+          XiaoZhiWebsocket.cancelActivePlayback(chatId, generation);
+          playbackTasks.offer(TtsPlaybackTask.end());
         }
-        redisStateTemplate.opsForHash().put(chatId + "_state", STREAM_AUDIO_HANDLER_FLAG, false);
-        this.clearAudioHandlers(chatId, generation);
+        if (XiaoZhiWebsocket.isCurrentGeneration(chatId, generation)
+            || XiaoZhiWebsocket.currentGeneration(chatId) == 0L) {
+          redisStateTemplate.opsForHash().put(chatId + "_state", STREAM_AUDIO_HANDLER_FLAG, false);
+        }
+        if (XiaoZhiWebsocket.isCurrentGeneration(chatId, generation)) {
+          this.clearAudioHandlers(chatId, generation);
+        } else {
+          clearAbandonedResponseQueue(chatId, responseQueue, res);
+        }
       }
     }
   }
@@ -962,7 +1018,10 @@ public class XiaoZhiUtil {
       log.debug("忽略重复音频处理触发: chatId={}, inputRound={}", chatId, effectiveInputRound);
       return;
     }
-    long generation = XiaoZhiWebsocket.nextGeneration(chatId);
+    long generation = XiaoZhiWebsocket.nextGeneration(chatId, effectiveInputRound);
+    if (generation == 0L) {
+      return;
+    }
     String text = "";
     try {
       text = ASRHandler(audioSnapshot, chatId, productId, detect);
@@ -971,6 +1030,9 @@ public class XiaoZhiUtil {
       return;
     } catch (Exception e) {
       log.error("ASR提取失败！错误：{}", e.getMessage());
+      return;
+    }
+    if (!XiaoZhiWebsocket.isCurrentGeneration(chatId, generation)) {
       return;
     }
     // 如果ASR处理结果为空，通知用户并返回
