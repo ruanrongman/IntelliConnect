@@ -29,18 +29,25 @@ import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
 import top.rslly.iot.models.KnowledgeGraphicNodeEntity;
+import top.rslly.iot.models.ProductEntity;
 import top.rslly.iot.services.UserConfigServiceImpl;
 import top.rslly.iot.services.knowledgeGraphic.KnowledgeGraphicService;
 import top.rslly.iot.services.knowledgeGraphic.dbo.KnowledgeGraphic;
 import top.rslly.iot.services.knowledgeGraphic.dbo.KnowledgeGraphicFileProgress;
+import top.rslly.iot.services.thingsModel.ProductService;
 import top.rslly.iot.utility.ai.LlmDiyUtility;
 import top.rslly.iot.utility.ai.llm.LLM;
 import top.rslly.iot.utility.ai.prompts.KnowledgeGraphicPrompt;
@@ -71,6 +78,50 @@ class KnowledgeGraphicAgentGenerationTest {
     when(prompt.buildGraphLimitBlock(anyInt(), anyInt(), anyInt(), anyBoolean())).thenReturn("");
     doReturn(ResultTool.success(new KnowledgeGraphic())).when(graphService)
         .getKnowledgeGraphicByProductId(12);
+  }
+
+  @Test
+  void cancelInterruptsExtractionAndDiscardsLateModelResponse() throws Exception {
+    var products = mock(ProductService.class);
+    when(products.findAllById(12)).thenReturn(List.of(new ProductEntity()));
+    generator.setProductService(products);
+    var started = new CountDownLatch(1);
+    var interrupted = new CountDownLatch(1);
+    when(llm.jsonChat(anyString(), anyList(), eq(false))).thenAnswer(call -> {
+      started.countDown();
+      try {
+        interrupted.await(10, TimeUnit.SECONDS);
+      } catch (InterruptedException e) {
+        interrupted.countDown();
+      }
+      return response();
+    });
+    String id;
+    try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      generator.setTaskExecutor(pool::execute);
+      var file = new MockMultipartFile("file", "doc.txt", "text/plain", "some text".getBytes());
+      var result = generator.startFileGeneration(12, file);
+      id = (String) ((Map<?, ?>) result.getData()).get("taskId");
+      assertTrue(started.await(5, TimeUnit.SECONDS));
+      assertFalse(generator.cancelFileGeneration(13, id).getSuccess());
+      assertTrue(generator.cancelFileGeneration(12, id).getSuccess());
+      assertTrue(interrupted.await(3, TimeUnit.SECONDS));
+    }
+    var progress = (KnowledgeGraphicFileProgress) generator.getFileGenerationProgress(id).getData();
+    assertTrue(progress.isFinished());
+    assertFalse(progress.isSuccess());
+    assertEquals("cancelled", progress.getStatus());
+    assertTrue(generator.cancelFileGeneration(12, id).getSuccess());
+    verify(graphService, never()).addNode(anyString(), anyString(), anyInt());
+  }
+
+  @Test
+  void cancellationDoesNotOverwriteCompletedTasks() {
+    var progress = KnowledgeGraphicFileProgress.create("task", "doc.txt");
+    progress.complete("完成");
+    assertFalse(progress.cancel());
+    assertTrue(progress.isSuccess());
+    assertEquals("success", progress.getStatus());
   }
 
   @Test

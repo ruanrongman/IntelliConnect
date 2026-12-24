@@ -12,7 +12,7 @@ export const queryKnowledgeGraphicReference = (params) => request({
   params
 })
 
-export const uploadKnowledgeGraphicFile = (files, params) => {
+export const uploadKnowledgeGraphicFile = (files, params, options = {}) => {
   const formData = new FormData()
   const uploadFiles = Array.isArray(files) ? files : [files]
   uploadFiles.forEach((file) => {
@@ -22,6 +22,8 @@ export const uploadKnowledgeGraphicFile = (files, params) => {
     url: '/api/v2/kg/graphic/file',
     method: 'post',
     params,
+    cancelToken: options.cancelToken,
+    onUploadProgress: options.onUploadProgress,
     data: formData
   })
 }
@@ -29,8 +31,27 @@ export const uploadKnowledgeGraphicFile = (files, params) => {
 export const getKnowledgeGraphicFileProgress = (params) => request({
   url: '/api/v2/kg/graphic/file/progress',
   method: 'get',
+  timeout: 10000,
   params
 })
+
+export const cancelKnowledgeGraphicFile = (params) => request({
+  url: '/api/v2/kg/graphic/file/cancel',
+  method: 'post',
+  timeout: 8000,
+  params
+})
+
+export const importKnowledgeGraphic = (file, params) => {
+  const data = new FormData()
+  data.append('file', file)
+  return request({
+    url: '/api/v2/kg/graphic/import',
+    method: 'post',
+    params,
+    data
+  })
+}
 
 export const downloadKnowledgeGraphicDataset = (params) => request({
   url: '/api/v2/kg/graphic/export',

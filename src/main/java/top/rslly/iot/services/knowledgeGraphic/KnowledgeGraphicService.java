@@ -19,6 +19,7 @@
  */
 package top.rslly.iot.services.knowledgeGraphic;
 
+import org.springframework.web.multipart.MultipartFile;
 import top.rslly.iot.models.KnowledgeGraphicAttributeEntity;
 import top.rslly.iot.models.KnowledgeGraphicNodeEntity;
 import top.rslly.iot.models.KnowledgeGraphicRelationEntity;
@@ -35,6 +36,8 @@ public interface KnowledgeGraphicService {
   JsonResult<?> getKnowledgeGraphic(KnowledgeGraphicNodeEntity rootNode, int maxDepth);
 
   String getKnowledgeGraphicJSON(int productId);
+
+  JsonResult<?> importKnowledgeGraphic(int productId, MultipartFile file);
 
   JsonResult<?> queryKnowledgeGraphicJsonResult(String query, int productId);
 

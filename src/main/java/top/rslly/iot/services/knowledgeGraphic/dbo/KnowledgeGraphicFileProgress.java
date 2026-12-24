@@ -66,6 +66,8 @@ public class KnowledgeGraphicFileProgress {
   }
 
   public synchronized void update(String status, int percent, String message) {
+    if (finished)
+      return;
     this.status = status;
     this.percent = Math.max(0, Math.min(100, percent));
     this.message = message;
@@ -73,6 +75,8 @@ public class KnowledgeGraphicFileProgress {
 
   public synchronized void updateChunk(String fileName, int currentChunk, int totalChunks,
       int percent, String message) {
+    if (finished)
+      return;
     this.fileName = fileName;
     this.currentChunk = currentChunk;
     this.totalChunks = totalChunks;
@@ -80,6 +84,8 @@ public class KnowledgeGraphicFileProgress {
   }
 
   public synchronized void updateMerged(int nodeCount, int relationCount) {
+    if (finished)
+      return;
     this.mergedNodeCount = nodeCount;
     this.mergedRelationCount = relationCount;
   }
@@ -95,17 +101,29 @@ public class KnowledgeGraphicFileProgress {
   }
 
   public synchronized void complete(String message) {
+    if (finished)
+      return;
+    update("success", 100, message);
     this.finished = true;
     this.success = true;
     this.errorMessage = null;
-    update("success", 100, message);
   }
 
   public synchronized void fail(String message) {
+    if (finished)
+      return;
+    update("error", this.percent, message);
     this.finished = true;
     this.success = false;
     this.errorMessage = message;
-    update("error", this.percent, message);
+  }
+
+  public synchronized boolean cancel() {
+    if (finished)
+      return false;
+    update("cancelled", percent, "已取消生成，已写入的图谱数据会保留");
+    finished = true;
+    return true;
   }
 
   /** Publish a consistent polling response while the worker updates the progress. */

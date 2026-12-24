@@ -19,7 +19,9 @@
  */
 package top.rslly.iot.services.wechat;
 
+import top.rslly.iot.models.ProductEntity;
 import top.rslly.iot.models.WxProductBindEntity;
+import top.rslly.iot.models.WxUserEntity;
 import top.rslly.iot.param.request.WxBindProduct;
 import top.rslly.iot.utility.result.JsonResult;
 
@@ -27,6 +29,8 @@ import java.util.List;
 
 public interface WxProductBindService {
   JsonResult<?> wxBindProduct(WxProductBindEntity wxProductBindEntity);
+
+  void bindProductForUser(WxUserEntity user, int productId);
 
   JsonResult<?> wxGetBindProduct(String token);
 
@@ -42,6 +46,8 @@ public interface WxProductBindService {
       int productId);
 
   List<WxProductBindEntity> findAllByAppidAndOpenid(String appid, String openid);
+
+  List<ProductEntity> findBoundProducts(String appid, String openid);
 
   JsonResult<?> getWxProductBind();
 }

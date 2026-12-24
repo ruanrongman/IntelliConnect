@@ -35,6 +35,26 @@ public interface WxProductBindRepository extends JpaRepository<WxProductBindEnti
 
   List<WxProductBindEntity> findAllByProductId(int productId);
 
+  @Query("""
+      select distinct b.openid as openid,
+        case when not exists (
+          select 1 from WxProductBindEntity other
+          where other.appid = b.appid and other.openid = b.openid and other.productId <> b.productId
+        ) or exists (
+          select 1 from WxProductActiveEntity a
+          where a.appid = b.appid and a.openid = b.openid and a.productId = b.productId
+        ) then true else false end as selected
+      from WxProductBindEntity b
+      where b.productId = :productId and b.appid = :appid and trim(b.openid) <> ''
+      """)
+  List<ScheduleBinding> findScheduleBindings(int productId, String appid);
+
+  interface ScheduleBinding {
+    String getOpenid();
+
+    boolean isSelected();
+  }
+
   @Query("select count(b) > 0 from WxProductBindEntity b where b.productId = :productId and concat(b.appid, b.openid) = :chatId")
   boolean existsConversationByProductId(int productId, String chatId);
 

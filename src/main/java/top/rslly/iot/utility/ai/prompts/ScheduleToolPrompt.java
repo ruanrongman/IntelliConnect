@@ -21,7 +21,6 @@ package top.rslly.iot.utility.ai.prompts;
 
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import top.rslly.iot.utility.ai.DescriptionUtil;
 import top.rslly.iot.utility.ai.promptTemplate.StringUtils;
@@ -32,10 +31,6 @@ import java.util.Map;
 public class ScheduleToolPrompt {
   @Autowired
   private DescriptionUtil descriptionUtil;
-  @Value("${ai.robot-name}")
-  private String robotName;
-  @Value("${ai.team-name}")
-  private String teamName;
 
   private static final String schedulePrompt =
       """
@@ -140,17 +135,17 @@ public class ScheduleToolPrompt {
              "0 0 3-5 * * *" Execute tasks every hour between 3am and 5am every day.
 
              "0 15 10 L * ?" The task is executed at 10:15 am on the last day of each month.
-          You are a smart speaker, your name is {agent_name}, developed by the {team_name} team.
            ## work information
            reference information: The current time is {time}; time zone is {time_zone}; weekday is {weekday}.
            Arranged reminder tasks:{schedule_map}
           """;
 
-  public String getScheduleTool(String appid, String openid) {
+  public String getScheduleTool(String appid, String openid, int productId) {
     Map<String, String> params = PromptTimeContext.build();
-    params.put("agent_name", robotName);
-    params.put("team_name", teamName);
-    params.put("schedule_map", descriptionUtil.getSchedule(appid, openid));
+    String schedules = StringUtils.isEmpty(appid) || StringUtils.isEmpty(openid)
+        ? descriptionUtil.getSchedule(productId)
+        : descriptionUtil.getSchedule(appid, openid);
+    params.put("schedule_map", schedules);
     return StringUtils.formatString(schedulePrompt, params);
   }
 }

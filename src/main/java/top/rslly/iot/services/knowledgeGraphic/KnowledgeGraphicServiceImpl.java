@@ -32,10 +32,15 @@ import dev.langchain4j.store.embedding.EmbeddingStore;
 import dev.langchain4j.store.embedding.filter.Filter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.multipart.MultipartFile;
 import org.w3c.dom.Text;
 import top.rslly.iot.dao.*;
 import top.rslly.iot.models.*;
@@ -50,6 +55,7 @@ import top.rslly.iot.utility.result.ResultCode;
 import top.rslly.iot.utility.result.ResultTool;
 import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
 
+import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
@@ -59,6 +65,13 @@ import java.util.stream.Collectors;
 @Service
 @Slf4j
 public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
+  @Autowired
+  private ProductRepository productRepository;
+
+  @Autowired
+  @Qualifier("taskExecutor")
+  private TaskExecutor taskExecutor;
+
   @Autowired
   private KnowledgeGraphicNodeRepository knowledgeGraphicNodeRepository;
 
@@ -606,6 +619,90 @@ public class KnowledgeGraphicServiceImpl implements KnowledgeGraphicService {
     if (knowledgeGraphic == null)
       return "";
     return JSON.toJSONString(knowledgeGraphic);
+  }
+
+  @Override
+  @Transactional(rollbackFor = Exception.class)
+  public JsonResult<?> importKnowledgeGraphic(int productId, MultipartFile file) {
+    if (file == null || file.isEmpty() || file.getOriginalFilename() == null
+        || !file.getOriginalFilename().toLowerCase(Locale.ROOT).endsWith(".json")) {
+      return importFailure(ResultCode.PARAM_NOT_VALID, "请选择非空的 JSON 格式知识图谱文件");
+    }
+    KnowledgeGraphicImport graph;
+    try (var input = file.getInputStream()) {
+      graph = KnowledgeGraphicImport.read(input);
+    } catch (IllegalArgumentException e) {
+      return importFailure(ResultCode.PARAM_NOT_VALID, e.getMessage());
+    } catch (IOException e) {
+      return importFailure(ResultCode.PARAM_NOT_VALID, "无法读取知识图谱，请检查 JSON 文件格式");
+    }
+
+    // An empty graph has no node row to lock. Serialize imports on the product instead.
+    if (productRepository.findLockedById(productId).isEmpty()) {
+      return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
+    }
+    if (knowledgeGraphicNodeRepository.existsByProductId(productId)) {
+      return importFailure(ResultCode.ENTITY_EXIST, "当前知识图谱已有数据，仅支持向空知识图谱导入");
+    }
+
+    KnowledgeGraphicSearchCountEntity searchCount =
+        knowledgeGraphicSearchCountRepository.getTopByProductId(productId);
+    int epoch = searchCount == null ? 0 : searchCount.getCount();
+    Map<String, Long> nodeIds = new LinkedHashMap<>();
+    graph.nodes().forEach((name, data) -> {
+      KnowledgeGraphicNodeEntity node = new KnowledgeGraphicNodeEntity();
+      node.setProductId(productId);
+      node.setName(name);
+      node.setDes(data.description());
+      node.setCreateEpoch(epoch);
+      long id = knowledgeGraphicNodeRepository.save(node).getId();
+      nodeIds.put(name, id);
+      for (String attributeName : data.attributes()) {
+        KnowledgeGraphicAttributeEntity attribute = new KnowledgeGraphicAttributeEntity();
+        attribute.setBelong(id);
+        attribute.setName(attributeName);
+        knowledgeGraphicAttributeRepository.save(attribute);
+      }
+    });
+    for (var data : graph.relations()) {
+      KnowledgeGraphicRelationEntity relation = new KnowledgeGraphicRelationEntity();
+      relation.setFrom(nodeIds.get(data.from()));
+      relation.setTo(nodeIds.get(data.to()));
+      relation.setDes(data.name());
+      knowledgeGraphicRelationRepository.save(relation);
+    }
+
+    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+      @Override
+      public void afterCommit() {
+        invalidateProductGraphIndex(productId);
+        try {
+          taskExecutor.execute(() -> indexImportedNodes(productId, nodeIds.values()));
+        } catch (RuntimeException e) {
+          log.error("Cannot schedule imported graph embedding for product {}", productId, e);
+        }
+      }
+    });
+    return ResultTool.success();
+  }
+
+  private JsonResult<?> importFailure(ResultCode code, String message) {
+    JsonResult<?> result = ResultTool.fail(code);
+    result.setErrorMsg(message);
+    return result;
+  }
+
+  private void indexImportedNodes(int productId, Collection<Long> ids) {
+    for (long id : ids) {
+      try {
+        // The graph may have been cleared or edited since the import committed.
+        knowledgeGraphicNodeRepository.findById(id)
+            .filter(node -> node.getProductId() == productId)
+            .ifPresent(this::updateKnowledgeGraphicNodeEmbedding);
+      } catch (RuntimeException e) {
+        log.error("Cannot index imported graph node {} for product {}", id, productId, e);
+      }
+    }
   }
 
   @Override

@@ -31,9 +31,11 @@ public enum FunctionRouterRoute {
   AGENT("4", "route_agent",
       "Complex multi-step task"),
   WX_BOUND_PRODUCT("6", "route_bind_product",
-      "Bind or unbind products"),
+      "Bind or unbind WeChat products, or list the products already bound by the user"
+          + " (我绑定了哪些产品？)"),
   WX_PRODUCT_ACTIVE("7", "route_switch_product",
-      "WeChat-Controlled Switching Product"),
+      "Switch the product controlled via WeChat, show the current product, or list products"
+          + " the user can switch to (我现在用的是哪个产品？有哪些产品可以切换？)"),
   SCHEDULE("8", "route_schedule",
       "Schedule or reminder"),
   PRODUCT_ROLE("9", "route_role",

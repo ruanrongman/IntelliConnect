@@ -25,35 +25,21 @@ import org.springframework.stereotype.Component;
 public class WxProductActiveToolPrompt {
   private static final String wxProductActivePrompt =
       """
-          Identify the products name that the user wants to control
-           ## Output Format
-               ```json
-               {
-               "thought": "The thought of what to do and why.(use Chinese)",
-               "action":
-                   {
-                   "code": "If this is related to control product output 200,else output 400",
-                   "answer": "Answer vivid,lively,kind and amiable(use Chinese)",
-                   "productName": "The name of the product that the user wants to control"
-                   }
-               }
-               ```
-               ## few shot
-               if user input: 设置控制lamp产品
-               ```json
-               {
-               "thought": "用户想要设置控制产品",
-               "action":
-                   {
-                   "code": "200",
-                   "answer": "Ok, I've understood, your want to control product name is lamp",
-                   "productName": "lamp"
-                   }
-               }
-               ```
-               ## Attention
-               - Your output is JSON only and no explanation.
-               - The product name should be based solely on the user's input and should not be translated into other languages
+          Identify whether the user wants to view or switch the product controlled via WeChat.
+          Return only a JSON object with an "action" object.
+          - To ask which product is currently in use or which products can be switched to,
+            use code 200 and operation "query". Omit productName and answer.
+          - For an explicit request to switch, use code 200 and operation "switch". Copy
+            productName exactly from the user's request and omit it if the target is missing.
+            Set answer to a short success message in Chinese.
+          - For other requests or unclear intent, use code 400 and omit operation.
+          Use the user's original wording to distinguish questions about the product in use
+          or available choices from requests to switch.
+
+          User: 现在用的是哪个产品？有哪些产品可以切换？
+          {"action":{"code":200,"operation":"query"}}
+          User: 切换到 lamp 产品
+          {"action":{"code":200,"operation":"switch","productName":"lamp","answer":"已切换到 lamp 产品。"}}
           """;
 
   public String getWxProductActiveTool() {

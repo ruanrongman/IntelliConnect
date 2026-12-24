@@ -1,6 +1,7 @@
 <script setup>
 import { computed, reactive, ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
+import axios from 'axios'
 import {
   Select,
   Button,
@@ -17,6 +18,7 @@ import {
   DeleteOutlined,
   DownloadOutlined,
   DownOutlined,
+  ImportOutlined,
   QuestionCircleOutlined,
   SettingOutlined,
   UploadOutlined,
@@ -37,7 +39,9 @@ import {
   addKnowledgeGraphicToggleConfig,
   uploadKnowledgeGraphicFile,
   getKnowledgeGraphicFileProgress,
+  cancelKnowledgeGraphicFile,
   downloadKnowledgeGraphicDataset,
+  importKnowledgeGraphic,
   clearKnowledgeGraphic,
 } from '@/api/knowledgeGraphic'
 import { getProduct } from '@/api/product'
@@ -159,8 +163,16 @@ const currentProductId = ref(null)
 const isUploadModalOpen = ref(false)
 const uploadLoading = ref(false)
 const downloadLoading = ref(false)
+const importInput = ref(null)
+const importLoading = ref(false)
+const hasGraphicData = computed(
+  () => !!(graphic.value?.nodes?.length || graphic.value?.relations?.length)
+)
 const uploadSelectedFiles = ref([])
 const uploadProgressTimer = ref(null)
+const cancellingUpload = ref(false)
+const uploadDisconnected = ref(false)
+let activeUpload = null
 const uploadForm = reactive({
   file: [],
 })
@@ -278,6 +290,8 @@ function handleAddNewNode() {
 }
 
 function resetUploadProgress() {
+  uploadDisconnected.value = false
+  cancellingUpload.value = false
   uploadProgress.percent = 0
   uploadProgress.status = 'pending'
   uploadProgress.message = ''
@@ -301,10 +315,10 @@ function handleOpenUploadModal() {
 }
 
 function handleCloseUploadModal() {
-  if (uploadLoading.value) {
-    message.warning('知识图谱正在生成中，请等待完成')
-    return
-  }
+  if (uploadLoading.value && !uploadDisconnected.value) return
+  stopUploadProgressPolling()
+  activeUpload = null
+  uploadLoading.value = false
   isUploadModalOpen.value = false
 }
 
@@ -344,7 +358,7 @@ function handleUploadRemove(file) {
 
 function stopUploadProgressPolling() {
   if (uploadProgressTimer.value) {
-    clearInterval(uploadProgressTimer.value)
+    clearTimeout(uploadProgressTimer.value)
     uploadProgressTimer.value = null
   }
 }
@@ -364,59 +378,163 @@ function applyUploadProgress(progress) {
   uploadProgress.mergedRelationCount = Number(progress.mergedRelationCount || 0)
 }
 
-function pollUploadProgress(taskId) {
+function finishUpload(data) {
   stopUploadProgressPolling()
-  uploadProgressTimer.value = setInterval(() => {
-    getKnowledgeGraphicFileProgress({ taskId })
-      .then((res) => {
-        const { data, errorCode } = res.data
-        if (errorCode !== 200 || !data) return
-        applyUploadProgress(data)
-        if (data.finished) {
-          stopUploadProgressPolling()
-          uploadLoading.value = false
-          if (data.success) {
-            message.success('知识图谱生成完成')
-            getCurrentKnowledgeGraphic()
-          } else {
-            message.error(data.errorMessage || '知识图谱生成失败')
-          }
-        }
-      })
-      .catch(() => {
-        stopUploadProgressPolling()
-        uploadLoading.value = false
-        message.error('获取处理进度失败')
-      })
+  activeUpload = null
+  uploadLoading.value = false
+  cancellingUpload.value = false
+  uploadDisconnected.value = false
+  applyUploadProgress(data)
+  if (data.status === 'cancelled') {
+    message.info(data.message)
+    handleUploadDone()
+    getCurrentKnowledgeGraphic()
+  } else if (data.success) {
+    message.success('知识图谱生成完成')
+    getCurrentKnowledgeGraphic()
+  } else {
+    message.error(data.errorMessage || '知识图谱生成失败')
+  }
+}
+
+function pollUploadProgress(upload) {
+  stopUploadProgressPolling()
+  uploadProgressTimer.value = setTimeout(async () => {
+    try {
+      const res = await getKnowledgeGraphicFileProgress({ taskId: upload.taskId })
+      if (upload !== activeUpload || cancellingUpload.value) return
+      const { data, errorCode } = res.data
+      if (errorCode !== 200 || !data) throw new Error()
+      if (data.finished) return finishUpload(data)
+      applyUploadProgress(data)
+    } catch {
+      if (upload !== activeUpload || cancellingUpload.value) return
+      uploadDisconnected.value = true
+      uploadProgress.message = '暂时无法获取进度，正在重试。关闭窗口不会停止后台任务。'
+    }
+    pollUploadProgress(upload)
   }, 1000)
 }
 
+async function cancelGeneration(upload) {
+  try {
+    const res = await cancelKnowledgeGraphicFile({
+      productId: upload.productId,
+      taskId: upload.taskId,
+    })
+    if (upload !== activeUpload) return
+    const { errorCode, data } = res.data
+    if (errorCode !== 200 || !data?.finished) throw new Error()
+    finishUpload(data)
+  } catch {
+    if (upload !== activeUpload) return
+    cancellingUpload.value = false
+    uploadDisconnected.value = true
+    message.warning('未能确认取消，后台可能仍在处理。可重试取消或关闭窗口。')
+    pollUploadProgress(upload)
+  }
+}
+
+function handleCancelUpload() {
+  const upload = activeUpload
+  if (!upload || cancellingUpload.value) return
+  stopUploadProgressPolling()
+  cancellingUpload.value = true
+  if (upload.taskId) {
+    cancelGeneration(upload)
+  } else if (!upload.sent) {
+    upload.source.cancel()
+    activeUpload = null
+    uploadLoading.value = false
+    handleUploadDone()
+    message.info('已取消上传')
+  } else {
+    // 文件已传完，需保留响应以取得后台任务 ID。
+    upload.cancelRequested = true
+    uploadDisconnected.value = true
+    uploadProgress.message = '正在等待任务编号，收到后将自动取消生成。'
+  }
+}
+
 async function handleUploadKnowledgeGraphic() {
+  if (uploadLoading.value) return
   const files = uploadSelectedFiles.value.length > 0 ? uploadSelectedFiles.value : uploadForm.file
   if (!files || files.length === 0) {
     message.error('请先选择文件')
     return
   }
+  const upload = { productId: currentProductId.value, source: axios.CancelToken.source() }
+  activeUpload = upload
   try {
     uploadLoading.value = true
     resetUploadProgress()
     uploadProgress.status = 'uploading'
     uploadProgress.message = '正在上传文件'
     const filesToUpload = files.map((file) => file.originFileObj || file)
-    const res = await uploadKnowledgeGraphicFile(filesToUpload, {
-      productId: currentProductId.value,
+    const res = await uploadKnowledgeGraphicFile(filesToUpload, { productId: upload.productId }, {
+      cancelToken: upload.source.token,
+      onUploadProgress: (event) => {
+        upload.sent = event.total > 0 && event.loaded >= event.total
+      },
     })
     const { data, errorCode, errorMsg } = res.data
+    if (errorCode === 200 && data?.taskId && upload.cancelRequested) {
+      upload.taskId = data.taskId
+      return cancelGeneration(upload)
+    }
+    if (upload !== activeUpload) return
     if (errorCode !== 200 || !data?.taskId) {
+      activeUpload = null
+      cancellingUpload.value = false
       uploadLoading.value = false
       message.error(errorMsg || '上传失败')
       return
     }
     uploadProgress.message = '文件已上传，正在开始处理'
-    pollUploadProgress(data.taskId)
+    upload.taskId = data.taskId
+    pollUploadProgress(upload)
   } catch (err) {
+    if (upload !== activeUpload) return
+    activeUpload = null
+    cancellingUpload.value = false
     uploadLoading.value = false
     message.error('上传失败，请重试')
+  }
+}
+
+function handleOpenImport() {
+  if (importLoading.value || !graphic.value || currentProductId.value === null) return
+  if (hasGraphicData.value) {
+    message.error('当前知识图谱已有数据，仅支持向空知识图谱导入')
+    return
+  }
+  importInput.value.click()
+}
+
+async function handleImportGraphic(event) {
+  const file = event.target.files[0]
+  event.target.value = ''
+  const productId = currentProductId.value
+  if (!file || importLoading.value || productId === null) return
+  if (!file.name.toLowerCase().endsWith('.json')) {
+    message.error('请选择 JSON 格式的知识图谱文件')
+    return
+  }
+  importLoading.value = true
+  try {
+    const { data } = await importKnowledgeGraphic(file, { productId })
+    if (data.errorCode === 200) {
+      message.success('知识图谱导入成功')
+    } else {
+      message.error(data.errorMsg || '知识图谱导入失败')
+    }
+    if (data.errorCode === 200 || data.errorCode === 3005) {
+      await getCurrentKnowledgeGraphic()
+    }
+  } catch (error) {
+    message.error(error.response?.data?.errorMsg || '知识图谱导入失败，请检查网络或刷新后重试')
+  } finally {
+    importLoading.value = false
   }
 }
 
@@ -527,11 +645,7 @@ function handleDownloadMenuClick({ key }) {
 }
 function handleClearKnowledgeGraphic() {
   if (!currentProductId.value) return
-  const hasGraphicData =
-    graphic.value &&
-    ((Array.isArray(graphic.value.nodes) && graphic.value.nodes.length > 0) ||
-      (Array.isArray(graphic.value.relations) && graphic.value.relations.length > 0))
-  if (!hasGraphicData) {
+  if (!hasGraphicData.value) {
     message.info('当前知识图谱为空，无需清空')
     return
   }
@@ -690,6 +804,7 @@ function updateGraphicData() {
 
 function handleProductIdChange(value) {
   currentProductId.value = value
+  graphic.value = null
   afterFetchCurrentProduct()
 }
 
@@ -710,22 +825,26 @@ function handleRepulsionChange(value) {
   chart.value.setOption(option)
 }
 
-function getCurrentKnowledgeGraphic() {
+let graphRequestId = 0
+async function getCurrentKnowledgeGraphic() {
   if (!currentProductId.value) return
-  if (chart.value) chart.value.showLoading()
+  const requestId = ++graphRequestId
+  chart.value?.showLoading()
   showNodeInfo.value = false
-  queryKnowledgeGraphic({ productId: currentProductId.value }).then((res) => {
-    const { data, errorCode } = res.data
-    if (errorCode === 2001) {
-      router.push('/login')
+  try {
+    const { data } = await queryKnowledgeGraphic({ productId: currentProductId.value })
+    if (requestId !== graphRequestId) return
+    if (data.errorCode !== 200) {
+      message.error(data.errorMsg || '知识图谱加载失败，请手动刷新')
       return
     }
-    if (errorCode === 200) {
-      if (chart.value) chart.value.hideLoading()
-      graphic.value = data
-      updateGraphicData()
-    }
-  })
+    graphic.value = data.data
+    updateGraphicData()
+  } catch {
+    if (requestId === graphRequestId) message.error('知识图谱加载失败，请手动刷新')
+  } finally {
+    if (requestId === graphRequestId) chart.value?.hideLoading()
+  }
 }
 
 function handleNodeClick(params) {
@@ -1018,6 +1137,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  activeUpload = null
   if (resizeObserver.value) resizeObserver.value.disconnect()
   stopUploadProgressPolling()
   removeGlobalEvent()
@@ -1036,6 +1156,7 @@ onUnmounted(() => {
             :value="currentProductId"
             :options="products"
             :loading="productLoading"
+            :disabled="importLoading"
             show-search
             :filter-option="filterProductOption"
             placeholder="搜索或选择产品"
@@ -1092,6 +1213,17 @@ onUnmounted(() => {
             <template #icon><UploadOutlined /></template>
             上传文件以生成图谱
           </Button>
+        </div>
+        <div class="option-item">
+          <Button
+            :disabled="currentProductId === null || !graphic"
+            :loading="importLoading"
+            @click="handleOpenImport"
+          >
+            <template #icon><ImportOutlined /></template>
+            导入知识图谱
+          </Button>
+          <input ref="importInput" type="file" accept=".json" hidden @change="handleImportGraphic" />
         </div>
         <div class="option-item">
           <a-dropdown :disabled="currentProductId === null || downloadLoading">
@@ -1191,7 +1323,8 @@ onUnmounted(() => {
       :open="isUploadModalOpen"
       title="上传文件以生成知识图谱"
       :footer="null"
-      :closable="!uploadLoading"
+      :closable="!uploadLoading || uploadDisconnected"
+      :keyboard="!uploadLoading || uploadDisconnected"
       :mask-closable="!uploadLoading"
       @cancel="handleCloseUploadModal"
     >
@@ -1268,6 +1401,17 @@ onUnmounted(() => {
           >
             {{ uploadLoading ? '处理中...' : uploadProgress.finished ? '重新生成' : '开始生成' }}
           </Button>
+          <Button
+            v-if="uploadLoading"
+            class="cancel-generation"
+            :loading="cancellingUpload"
+            @click="handleCancelUpload"
+          >
+            {{ cancellingUpload ? '取消中...' : '取消' }}
+          </Button>
+          <div v-if="uploadLoading && uploadProgress.status !== 'uploading'" class="upload-tip">
+            取消后，已写入的图谱数据会保留。
+          </div>
         </Form.Item>
       </Form>
     </Modal>
@@ -1362,6 +1506,10 @@ onUnmounted(() => {
   content: '*';
   color: red;
   margin-right: 2px;
+}
+
+.cancel-generation {
+  margin-left: 12px;
 }
 
 .upload-tip,

@@ -19,13 +19,21 @@
  */
 package top.rslly.iot.dao;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import top.rslly.iot.models.WxUserEntity;
 
 import java.util.List;
 
 public interface WxUserRepository extends JpaRepository<WxUserEntity, Long> {
   List<WxUserEntity> findAllByAppidAndOpenid(String appid, String openid);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  List<WxUserEntity> findLockedByAppidAndOpenid(String appid, String openid);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  List<WxUserEntity> findLockedByName(String name);
 
   List<WxUserEntity> findAllByName(String name);
 }

@@ -22,6 +22,7 @@ package top.rslly.iot.utility.ai.prompts;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import top.rslly.iot.services.AdminConfigServiceImpl;
@@ -34,10 +35,11 @@ import top.rslly.iot.utility.ai.tools.KnowledgeGraphicAgentTool;
 import top.rslly.iot.utility.ai.tools.KnowledgeTool;
 
 class ClassifierGraphRouteTest {
-  @Test
-  void keepsGraphRouteAndExplainsDisabledSwitch() {
-    ClassifierToolPrompt prompt = new ClassifierToolPrompt();
-    KnowledgeGraphicAgentTool graph = mock(KnowledgeGraphicAgentTool.class);
+  private final ClassifierToolPrompt prompt = new ClassifierToolPrompt();
+  private final KnowledgeGraphicAgentTool graph = mock(KnowledgeGraphicAgentTool.class);
+
+  @BeforeEach
+  void setUp() {
     KnowledgeTool knowledge = mock(KnowledgeTool.class);
     ReflectionTestUtils.setField(prompt, "knowledgeGraphicAgentTool", graph);
     ReflectionTestUtils.setField(prompt, "knowledgeTool", knowledge);
@@ -55,6 +57,10 @@ class ClassifierGraphRouteTest {
         mock(ProductRouterSetServiceImpl.class));
     ReflectionTestUtils.setField(prompt, "adminConfigService", mock(AdminConfigServiceImpl.class));
     when(knowledge.getRoutingDescription(12)).thenReturn("");
+  }
+
+  @Test
+  void keepsGraphRouteAndExplainsDisabledSwitch() {
     when(graph.getRoutingDescription(12)).thenReturn("knowledgeGraphicAgentTool switch ON");
     assertTrue(
         prompt.getClassifierTool(12, "chatProduct12", "").contains("knowledgeGraphicAgentTool"));
@@ -62,5 +68,17 @@ class ClassifierGraphRouteTest {
     String disabled = prompt.getClassifierTool(12, "chatProduct12", "");
     assertTrue(disabled.contains("knowledgeGraphicAgentTool"));
     assertTrue(disabled.contains("switch OFF"));
+  }
+
+  @Test
+  void advertisesWechatProductQueries() {
+    String wechat = prompt.getClassifierTool(12, "appUser", "");
+    assertTrue(wechat.contains("我绑定了哪些产品？"));
+    assertTrue(wechat.contains("我现在用的是哪个产品？"));
+    assertTrue(wechat.contains("有哪些产品可以切换？"));
+
+    String device = prompt.getClassifierTool(12, "chatProduct12", "");
+    assertFalse(device.contains("我绑定了哪些产品？"));
+    assertFalse(device.contains("有哪些产品可以切换？"));
   }
 }

@@ -22,10 +22,12 @@ package top.rslly.iot.controllers;
 import io.swagger.v3.oas.annotations.Operation;
 import org.eclipse.paho.client.mqttv3.MqttException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.TransactionException;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -1229,6 +1231,36 @@ public class Tool {
   public JsonResult<?> getKnowledgeGraphicFileProgress(
       @RequestParam("taskId") @NotBlank(message = "taskId 不能为空") String taskId) {
     return knowledgeGraphicTool.getFileGenerationProgress(taskId);
+  }
+
+  @Operation(summary = "取消文件生成知识图谱", description = "停止后续抽取，保留已经写入的图谱数据")
+  @RequestMapping(value = "/kg/graphic/file/cancel", method = RequestMethod.POST)
+  public JsonResult<?> cancelKnowledgeGraphicFile(@RequestParam("productId") int productId,
+      @RequestParam("taskId") @NotBlank(message = "taskId 不能为空") String taskId,
+      @RequestHeader("Authorization") String header) {
+    if (!safetyService.controlAuthorizeProduct(header, productId))
+      return ResultTool.fail(ResultCode.NO_PERMISSION);
+    return knowledgeGraphicTool.cancelFileGeneration(productId, taskId);
+  }
+
+  @Operation(summary = "导入知识图谱", description = "仅向空知识图谱导入已导出的 JSON 数据")
+  @RequestMapping(value = "/kg/graphic/import", method = RequestMethod.POST,
+      consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+  public JsonResult<?> importKnowledgeGraphic(@RequestParam("productId") int productId,
+      @RequestPart("file") MultipartFile file, @RequestHeader("Authorization") String header) {
+    try {
+      if (!safetyService.controlAuthorizeProduct(header, productId))
+        return ResultTool.fail(ResultCode.NO_PERMISSION);
+    } catch (NullPointerException e) {
+      return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
+    }
+    try {
+      return knowledgeGraphicService.importKnowledgeGraphic(productId, file);
+    } catch (DataAccessException | TransactionException e) {
+      JsonResult<?> result = ResultTool.fail();
+      result.setErrorMsg("知识图谱写入失败，请刷新后重试");
+      return result;
+    }
   }
 
   @Operation(summary = "下载知识图谱数据集", description = "通过产品ID下载该产品知识图谱JSON")

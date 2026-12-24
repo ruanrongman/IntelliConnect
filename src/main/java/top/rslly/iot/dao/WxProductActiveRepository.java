@@ -37,6 +37,10 @@ public interface WxProductActiveRepository extends JpaRepository<WxProductActive
   List<WxProductActiveEntity> findAllByProductId(int productId);
 
   @Modifying
+  @Query("UPDATE WxProductActiveEntity e SET e.productId = 0 WHERE e.appid = :appid AND e.openid = :openid AND e.productId = :productId")
+  void resetIfActive(String appid, String openid, int productId);
+
+  @Modifying
   @Transactional
   @Query("UPDATE WxProductActiveEntity e SET e.productId = :productId WHERE e.appid = :appid AND e.openid = :openid")
   void updateProperty(@Param("appid") String appid, @Param("openid") String openid,

@@ -34,5 +34,7 @@ public interface KnowledgeGraphicNodeRepository
 
   List<KnowledgeGraphicNodeEntity> findAllByProductId(int id);
 
+  boolean existsByProductId(int productId);
+
   void deleteAllByProductId(int id);
 }

@@ -35,6 +35,7 @@ import top.rslly.iot.param.request.Product;
 import top.rslly.iot.param.request.QuickProduct;
 import top.rslly.iot.services.agent.LlmTurnUsageService;
 import top.rslly.iot.services.rodak.RodakInboxService;
+import top.rslly.iot.services.wechat.WxProductBindService;
 import top.rslly.iot.utility.JwtTokenUtil;
 import top.rslly.iot.utility.QuartzManager;
 import top.rslly.iot.utility.ShortTtlCache;
@@ -61,6 +62,8 @@ public class ProductServiceImpl implements ProductService {
   private ProductModelRepository productModelRepository;
   @Resource
   private WxProductBindRepository wxProductBindRepository;
+  @Resource
+  private WxProductBindService wxProductBindService;
   @Resource
   private UserProductBindRepository userProductBindRepository;
   @Resource
@@ -221,6 +224,18 @@ public class ProductServiceImpl implements ProductService {
     String token_deal = token.replace(JwtTokenUtil.TOKEN_PREFIX, "");
     String role = JwtTokenUtil.getUserRole(token_deal);
     String username = JwtTokenUtil.getUsername(token_deal);
+    WxUserEntity wxUser = null;
+    if (role.equals("ROLE_" + "wx_user")) {
+      var users = wxUserRepository.findLockedByName(username);
+      if (users.isEmpty()) {
+        return ResultTool.fail(ResultCode.COMMON_FAIL);
+      }
+      wxUser = users.getFirst();
+      if (wxProductBindRepository.countByAppidAndOpenid(wxUser.getAppid(),
+          wxUser.getOpenid()) > productLimit) {
+        return ResultTool.fail(ResultCode.NO_PERMISSION);
+      }
+    }
     ProductEntity productEntity = new ProductEntity();
     BeanUtils.copyProperties(product, productEntity);
     // List<MqttUserEntity> result = mqttUserRepository.findALLById(productEntity.getMqttUser());
@@ -231,21 +246,8 @@ public class ProductServiceImpl implements ProductService {
     else {
       ProductEntity productEntity1 = productRepository.save(productEntity);
       productByIdCache.invalidate(productEntity1.getId());
-      if (role.equals("ROLE_" + "wx_user")) {
-        WxProductBindEntity wxProductBindEntity = new WxProductBindEntity();
-        var userList = wxUserRepository.findAllByName(username);
-        if (userList.isEmpty()) {
-          return ResultTool.fail(ResultCode.COMMON_FAIL);
-        }
-        String appid = userList.get(0).getAppid();
-        String openid = userList.get(0).getOpenid();
-        if (wxProductBindRepository.countByAppidAndOpenid(appid, openid) > productLimit) {
-          return ResultTool.fail(ResultCode.NO_PERMISSION);
-        }
-        wxProductBindEntity.setAppid(appid);
-        wxProductBindEntity.setOpenid(openid);
-        wxProductBindEntity.setProductId(productEntity1.getId());
-        wxProductBindRepository.save(wxProductBindEntity);
+      if (wxUser != null) {
+        wxProductBindService.bindProductForUser(wxUser, productEntity1.getId());
       } else if (!role.equals("[ROLE_admin]")) {
         UserProductBindEntity userProductBindEntity = new UserProductBindEntity();
         var userList = userRepository.findAllByUsername(username);
@@ -269,6 +271,18 @@ public class ProductServiceImpl implements ProductService {
     String token_deal = token.replace(JwtTokenUtil.TOKEN_PREFIX, "");
     String role = JwtTokenUtil.getUserRole(token_deal);
     String username = JwtTokenUtil.getUsername(token_deal);
+    WxUserEntity wxUser = null;
+    if (role.equals("ROLE_" + "wx_user")) {
+      var users = wxUserRepository.findLockedByName(username);
+      if (users.isEmpty()) {
+        return ResultTool.fail(ResultCode.COMMON_FAIL);
+      }
+      wxUser = users.getFirst();
+      if (wxProductBindRepository.countByAppidAndOpenid(wxUser.getAppid(),
+          wxUser.getOpenid()) > productLimit) {
+        return ResultTool.fail(ResultCode.NO_PERMISSION);
+      }
+    }
     ProductEntity productEntity = new ProductEntity();
     productEntity.setProductName(UUID.randomUUID().toString().replace("-", ""));
     productEntity.setKeyvalue(RandomUtil.randomNumbers(6));
@@ -280,21 +294,8 @@ public class ProductServiceImpl implements ProductService {
     else {
       ProductEntity productEntity1 = productRepository.save(productEntity);
       productByIdCache.invalidate(productEntity1.getId());
-      if (role.equals("ROLE_" + "wx_user")) {
-        WxProductBindEntity wxProductBindEntity = new WxProductBindEntity();
-        var userList = wxUserRepository.findAllByName(username);
-        if (userList.isEmpty()) {
-          return ResultTool.fail(ResultCode.COMMON_FAIL);
-        }
-        String appid = userList.get(0).getAppid();
-        String openid = userList.get(0).getOpenid();
-        if (wxProductBindRepository.countByAppidAndOpenid(appid, openid) > productLimit) {
-          return ResultTool.fail(ResultCode.NO_PERMISSION);
-        }
-        wxProductBindEntity.setAppid(userList.get(0).getAppid());
-        wxProductBindEntity.setOpenid(userList.get(0).getOpenid());
-        wxProductBindEntity.setProductId(productEntity1.getId());
-        wxProductBindRepository.save(wxProductBindEntity);
+      if (wxUser != null) {
+        wxProductBindService.bindProductForUser(wxUser, productEntity1.getId());
       } else if (!role.equals("[ROLE_admin]")) {
         UserProductBindEntity userProductBindEntity = new UserProductBindEntity();
         var userList = userRepository.findAllByUsername(username);

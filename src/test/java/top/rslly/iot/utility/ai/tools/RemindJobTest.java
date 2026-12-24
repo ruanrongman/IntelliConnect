@@ -76,7 +76,7 @@ class RemindJobTest {
     when(inbox.isRecipient(DEVICE, PRODUCT, BINDING)).thenReturn(true);
     when(schedules.createRodakTodo(any())).thenReturn(true);
     var prompt = mock(ScheduleToolPrompt.class);
-    when(prompt.getScheduleTool(APP, DEVICE)).thenReturn("Device schedules");
+    when(prompt.getScheduleTool(APP, DEVICE, PRODUCT)).thenReturn("Device schedules");
     var llm = mock(LLM.class);
     var llmFactory = mock(LlmDiyUtility.class);
     when(llmFactory.getDiyLlm(eq(PRODUCT), any(), eq("8"))).thenReturn(llm);
@@ -97,6 +97,7 @@ class RemindJobTest {
     try (var quartz = mockStatic(QuartzManager.class)) {
       assertEquals("已设置", tool.run("每天六点半提醒我给阳台浇水",
           Map.of("productId", PRODUCT, "chatId", "stream-1", "queueMap", Map.of())));
+      verify(prompt).getScheduleTool(APP, DEVICE, PRODUCT);
       String group = APP + ":" + DEVICE;
       if (todo) {
         quartz.verifyNoInteractions();

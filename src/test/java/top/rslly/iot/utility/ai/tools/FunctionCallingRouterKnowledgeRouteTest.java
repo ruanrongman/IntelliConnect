@@ -80,6 +80,19 @@ class FunctionCallingRouterKnowledgeRouteTest {
   }
 
   @Test
+  void advertisesWechatQueriesUnderTheExistingFunctions() {
+    when(knowledgeTool.getRoutingDescription(12)).thenReturn("");
+    List<FunctionToolSpec> specs = ReflectionTestUtils.invokeMethod(routerTool,
+        "buildToolSpecs", 12, "appUser");
+
+    assertTrue(specs.stream().anyMatch(spec -> spec.name().equals("route_bind_product")
+        && spec.description().contains("我绑定了哪些产品？")));
+    assertTrue(specs.stream().anyMatch(spec -> spec.name().equals("route_switch_product")
+        && spec.description().contains("我现在用的是哪个产品？")
+        && spec.description().contains("有哪些产品可以切换？")));
+  }
+
+  @Test
   void keepsAgentRouteFreeOfKnowledgeCoverageWhenUnavailable() {
     when(productToolsBanService.getProductToolsBanList(12)).thenReturn(List.of("knowledge"));
     when(knowledgeTool.getRoutingDescription(12)).thenReturn("");

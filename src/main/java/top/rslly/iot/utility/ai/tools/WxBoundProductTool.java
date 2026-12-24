@@ -25,12 +25,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import top.rslly.iot.models.ProductEntity;
 import top.rslly.iot.services.agent.LlmProviderInformationServiceImpl;
 import top.rslly.iot.services.agent.ProductLlmModelServiceImpl;
 import top.rslly.iot.services.thingsModel.ProductServiceImpl;
 import top.rslly.iot.services.wechat.WxProductBindServiceImpl;
 import top.rslly.iot.services.wechat.WxUserServiceImpl;
-import top.rslly.iot.utility.ai.IcAiException;
 import top.rslly.iot.utility.ai.LlmDiyUtility;
 import top.rslly.iot.utility.ai.ModelMessage;
 import top.rslly.iot.utility.ai.ModelMessageRole;
@@ -41,6 +41,7 @@ import top.rslly.iot.utility.ai.prompts.WxBoundProductToolPrompt;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 @Data
 @Component
@@ -60,8 +61,8 @@ public class WxBoundProductTool implements BaseTool<String> {
   private String llmName;
   private String name = "wxBoundProductTool";
   private String description = """
-      A tool for wechat bound product.
-      Args: product name and product key.(str)
+      Bind or unbind a WeChat product, or list the products bound by the current WeChat user.
+      A product name and key are required for binding and unbinding.
       """;
 
   public String run(String question) {
@@ -85,23 +86,37 @@ public class WxBoundProductTool implements BaseTool<String> {
     ModelMessage userMessage = new ModelMessage(ModelMessageRole.USER.value(), question);
     messages.add(systemMessage);
     messages.add(userMessage);
-    var obj = llm.jsonChat(question, messages, true).getJSONObject("action");
-    // var answer = (String) obj.get("answer");
     try {
-      return process_llm_result(obj, appid, openid);
+      var obj = llm.jsonChat(question, messages, true).getJSONObject("action");
+      return processLlmResult(obj, appid, openid);
     } catch (Exception e) {
-      // e.printStackTrace();
       log.error("WxBoundProductTool error{}", e.getMessage());
-      return "对不起小主人,绑定产品操作发生了异常，请重新尝试";
+      return "微信产品绑定操作发生异常，请重试。";
     }
   }
 
-  private String process_llm_result(JSONObject jsonObject, String appid, String openId)
-      throws IcAiException {
-    if (jsonObject.get("code").equals("200") || jsonObject.get("code").equals(200)) {
+  private String processLlmResult(JSONObject jsonObject, String appid, String openId) {
+    if (jsonObject != null && "200".equals(jsonObject.getString("code"))) {
+      var operation = jsonObject.getString("operation");
+      if ("query".equals(operation)) {
+        var products = wxProductBindService.findBoundProducts(appid, openId);
+        if (products.isEmpty()) {
+          return "当前还没有绑定产品。";
+        }
+        return "已绑定产品：" + products.stream()
+            .map(ProductEntity::getProductName)
+            .collect(Collectors.joining("、")) + "。";
+      }
+      if (!"bind".equals(operation) && !"unbind".equals(operation)) {
+        return "请明确要查询、绑定还是解绑产品。";
+      }
       var productName = jsonObject.getString("productName");
       var productKey = jsonObject.getString("productKey");
-      var bind = jsonObject.getString("bind");
+      if (productName == null || productName.isBlank() || productKey == null
+          || productKey.isBlank()) {
+        return "请提供产品名称和密钥。";
+      }
+      boolean bind = "bind".equals(operation);
       var answer = jsonObject.getString("answer");
       String toolResult;
       var productList = productService.findAllByProductName(productName);
@@ -111,7 +126,7 @@ public class WxBoundProductTool implements BaseTool<String> {
         if (!wxProductBindService
             .findByAppidAndOpenidAndProductId(appid, openId, productList.get(0).getId())
             .isEmpty()) {
-          if (bind.equals("true")) {
+          if (bind) {
             toolResult = "对不起小主人，你已经绑定过该产品了，无需重复绑定";
           } else {
             boolean result =
@@ -121,6 +136,8 @@ public class WxBoundProductTool implements BaseTool<String> {
             else
               toolResult = "对不起小主人，我解除绑定失败了，请再试一次吧,参考输入格式为解除绑定XXX产品，密钥为XXX";
           }
+        } else if (!bind) {
+          toolResult = "你尚未绑定该产品，无需重复解绑。";
         } else {
           boolean result =
               wxProductBindService.wxBindProduct(appid, openId, productName, productKey);
@@ -133,7 +150,7 @@ public class WxBoundProductTool implements BaseTool<String> {
       return toolResult;
 
     } else {
-      throw new IcAiException(jsonObject.getString("platform not support"));
+      return "请明确要查询、绑定还是解绑产品。";
     }
   }
 }

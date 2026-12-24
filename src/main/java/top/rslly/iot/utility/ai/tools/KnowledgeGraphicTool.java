@@ -59,6 +59,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.*;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -95,8 +96,33 @@ public class KnowledgeGraphicTool {
   private static final int MAX_NODE_LIMIT = 600;
   private static final String EXPECTED_NODE_LIMIT_CONFIG_KEY = "knowledge_graph.node.limit";
   private static final String HARD_NODE_LIMIT_CONFIG_KEY = "knowledge_graph.node.hard_limit";
-  private final Map<String, KnowledgeGraphicFileProgress> fileProgressMap =
-      new ConcurrentHashMap<>();
+  private final Map<String, FileTask> fileTasks = new ConcurrentHashMap<>();
+
+  private static final class FileTask {
+    private final int productId;
+    private final KnowledgeGraphicFileProgress progress;
+    private volatile boolean cancelled;
+    private Thread worker;
+
+    private FileTask(int productId, KnowledgeGraphicFileProgress progress) {
+      this.productId = productId;
+      this.progress = progress;
+    }
+
+    private synchronized void cancel() {
+      if (progress.cancel()) {
+        cancelled = true;
+        if (worker != null)
+          worker.interrupt();
+      }
+    }
+
+    private void checkRunning() {
+      if (cancelled)
+        throw new CancellationException();
+    }
+  }
+
   private String name = "knowledgeGraphicTool";
   private String description = """
       This tool is working for knowledge graphic generation to help LLM
@@ -165,9 +191,14 @@ public class KnowledgeGraphicTool {
         : files.size() + " 个文件";
     KnowledgeGraphicFileProgress progress =
         KnowledgeGraphicFileProgress.create(taskId, progressFileName);
-    fileProgressMap.put(taskId, progress);
+    FileTask task = new FileTask(productId, progress);
+    Path tempDir;
     try {
-      Path tempDir = Files.createTempDirectory("kg-upload-");
+      tempDir = Files.createTempDirectory("kg-upload-");
+    } catch (IOException e) {
+      return ResultTool.fail(ResultCode.COMMON_FAIL);
+    }
+    try {
       List<UploadFile> uploadFiles = new ArrayList<>();
       for (int i = 0; i < files.size(); i++) {
         MultipartFile multipartFile = files.get(i);
@@ -177,11 +208,25 @@ public class KnowledgeGraphicTool {
         multipartFile.transferTo(tempFile.toFile());
         uploadFiles.add(new UploadFile(tempFile, originalFileName));
       }
-      taskExecutor.execute(() -> processFileGenerationTask(productId, uploadFiles, tempDir,
-          progress));
+      fileTasks.put(taskId, task);
+      taskExecutor.execute(() -> {
+        synchronized (task) {
+          task.worker = Thread.currentThread();
+        }
+        try {
+          processFileGenerationTask(productId, uploadFiles, tempDir, progress, task::checkRunning,
+              Long.MAX_VALUE);
+        } finally {
+          synchronized (task) {
+            task.worker = null;
+          }
+        }
+      });
       return ResultTool.success(Map.of("taskId", taskId));
-    } catch (IOException e) {
-      progress.fail("文件保存失败：" + e.getMessage());
+    } catch (IOException | RuntimeException e) {
+      fileTasks.remove(taskId);
+      deleteDirectory(tempDir);
+      log.warn("Failed to stage knowledge graph upload", e);
       return ResultTool.fail(ResultCode.COMMON_FAIL);
     }
   }
@@ -205,11 +250,20 @@ public class KnowledgeGraphicTool {
   }
 
   public JsonResult<?> getFileGenerationProgress(String taskId) {
-    KnowledgeGraphicFileProgress progress = fileProgressMap.get(taskId);
-    if (progress == null) {
+    FileTask task = fileTasks.get(taskId);
+    if (task == null) {
       return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
-    return ResultTool.success(progress);
+    return ResultTool.success(task.progress.snapshot());
+  }
+
+  public JsonResult<?> cancelFileGeneration(int productId, String taskId) {
+    FileTask task = fileTasks.get(taskId);
+    if (task == null || task.productId != productId) {
+      return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
+    }
+    task.cancel();
+    return ResultTool.success(task.progress.snapshot());
   }
 
   /** Stage trusted, scoped sources before publishing an Agent task. No host paths are accepted. */
@@ -275,12 +329,6 @@ public class KnowledgeGraphicTool {
   }
 
   private void processFileGenerationTask(int productId, List<UploadFile> uploadFiles, Path tempDir,
-      KnowledgeGraphicFileProgress progress) {
-    processFileGenerationTask(productId, uploadFiles, tempDir, progress, () -> {
-    }, Long.MAX_VALUE);
-  }
-
-  private void processFileGenerationTask(int productId, List<UploadFile> uploadFiles, Path tempDir,
       KnowledgeGraphicFileProgress progress, Runnable checkEnabled, long maximumBytes) {
     // Keep the conversation id when an agent runs this task; tag standalone uploads by task.
     String usageChatId =
@@ -322,6 +370,7 @@ public class KnowledgeGraphicTool {
       }
       List<ChunkDocument> chunks = new ArrayList<>();
       for (SourceDocument document : documents) {
+        checkEnabled.run();
         List<String> textChunks = splitText(document.text());
         for (int i = 0; i < textChunks.size(); i++) {
           chunks.add(new ChunkDocument(document.fileName(), textChunks.get(i), i + 1,
@@ -345,6 +394,7 @@ public class KnowledgeGraphicTool {
             false, checkEnabled));
         progress.updateMerged(totalResult.nodeCount(), totalResult.relationCount());
       }
+      checkEnabled.run();
       if (totalResult.isEmpty()) {
         throw new IllegalStateException("未从文件中抽取到可写入的节点或关系");
       }
@@ -357,6 +407,8 @@ public class KnowledgeGraphicTool {
           + totalResult.relationCount() + " 个，当前图谱共 " + persistedResult.nodeCount()
           + " 个节点、" + persistedResult.relationCount() + " 条关系");
     } catch (Exception e) {
+      if ("cancelled".equals(progress.snapshot().getStatus()))
+        return;
       log.error("Knowledge graphic file generation failed", e);
       progress.fail("知识图谱生成失败：" + e.getMessage());
     } finally {
@@ -454,6 +506,7 @@ public class KnowledgeGraphicTool {
     messages.add(new ModelMessage(ModelMessageRole.SYSTEM.value(), systemPrompt));
     messages.add(new ModelMessage(ModelMessageRole.USER.value(), buildChunkUserMessage(chunk,
         fileMode, allowDelete, systemPrompt, limitContext)));
+    checkEnabled.run();
     JSONObject response = llm.jsonChat(String.valueOf(messages.get(1).getContent()), messages,
         false);
     checkEnabled.run();
@@ -550,6 +603,7 @@ public class KnowledgeGraphicTool {
             productId, node.name, limitContext.hardNodeLimit());
         continue;
       }
+      checkEnabled.run();
       KnowledgeGraphicNodeEntity nodeDb = (KnowledgeGraphicNodeEntity) knowledgeGraphicService
           .addNode(node.name, node.des, productId).getData();
       if (nodeDb != null) {

@@ -23,6 +23,8 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import top.rslly.iot.models.ScheduleTaskMode;
+import top.rslly.iot.models.TimeScheduleEntity;
 import top.rslly.iot.param.prompt.AgentLongMemoryDescription;
 import top.rslly.iot.services.agent.AgentLongMemoryServiceImpl;
 import top.rslly.iot.services.agent.ProductRoleServiceImpl;
@@ -37,6 +39,7 @@ import top.rslly.iot.utility.ai.tools.*;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -142,14 +145,25 @@ public class DescriptionUtil {
   }
 
   public String getSchedule(String appid, String openid) {
-    JSONObject jsonObject = new JSONObject();
-    var result = timeScheduleService.findAllByAppidAndOpenid(appid, openid);
-    for (var s : result) {
+    return formatSchedules(timeScheduleService.findAllByAppidAndOpenid(appid, openid));
+  }
+
+  public String getSchedule(int productId) {
+    return formatSchedules(timeScheduleService.findAllByProductId(productId));
+  }
+
+  private String formatSchedules(List<TimeScheduleEntity> schedules) {
+    // 同一产品可能为多个接收人保存同名任务，仅合并时间和模式都相同的记录。
+    Map<String, LinkedHashSet<JSONObject>> tasks = new LinkedHashMap<>();
+    for (var s : schedules) {
       var task = new JSONObject();
       task.put("cron", s.getCron());
-      task.put("taskMode", top.rslly.iot.models.ScheduleTaskMode.stored(s.getExec()).value());
-      jsonObject.put(s.getTaskName(), task);
+      task.put("taskMode", ScheduleTaskMode.stored(s.getExec()).value());
+      tasks.computeIfAbsent(s.getTaskName(), key -> new LinkedHashSet<>()).add(task);
     }
+    JSONObject jsonObject = new JSONObject();
+    tasks.forEach((name, entries) -> jsonObject.put(name,
+        entries.size() == 1 ? entries.getFirst() : entries));
     return jsonObject.toJSONString();
   }
 

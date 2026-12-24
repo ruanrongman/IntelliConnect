@@ -32,6 +32,7 @@ import top.rslly.iot.services.agent.ProductRouterSetServiceImpl;
 import top.rslly.iot.services.agent.ProductSkillsServiceImpl;
 import top.rslly.iot.services.agent.ProductToolsBanServiceImpl;
 import top.rslly.iot.utility.ai.DescriptionUtil;
+import top.rslly.iot.utility.ai.chain.FunctionRouterRoute;
 import top.rslly.iot.utility.ai.mcp.McpWebsocket;
 import top.rslly.iot.utility.ai.promptTemplate.StringUtils;
 import top.rslly.iot.utility.ai.sandbox.SandboxService;
@@ -154,8 +155,10 @@ public class ClassifierToolPrompt {
     classifierMap.put("4", agentDescription + " | " + WorkspaceTool.ROUTING_DESCRIPTION);
     classifierMap.put("5", "Common chat or fallback");
     if (!chatId.startsWith("chatProduct")) {
-      classifierMap.put("6", "Bind or unbind products");
-      classifierMap.put("7", "Switch controlled products");
+      classifierMap.put(FunctionRouterRoute.WX_BOUND_PRODUCT.getTaskId(),
+          FunctionRouterRoute.WX_BOUND_PRODUCT.getDefaultDescription());
+      classifierMap.put(FunctionRouterRoute.WX_PRODUCT_ACTIVE.getTaskId(),
+          FunctionRouterRoute.WX_PRODUCT_ACTIVE.getDefaultDescription());
     }
     classifierMap.put("8", "Schedule or reminder");
     classifierMap.put("9", "Role or voice configuration");

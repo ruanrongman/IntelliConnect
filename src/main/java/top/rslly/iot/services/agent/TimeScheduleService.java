@@ -23,11 +23,18 @@ import top.rslly.iot.models.TimeScheduleEntity;
 import top.rslly.iot.param.request.TimeScheduleParam;
 import top.rslly.iot.param.request.TimeSchedulePutParam;
 import top.rslly.iot.utility.result.JsonResult;
+import top.rslly.iot.utility.result.ResultCode;
 
 import java.util.List;
 
 public interface TimeScheduleService {
   List<TimeScheduleEntity> findAllByAppidAndOpenid(String appid, String openid);
+
+  List<TimeScheduleEntity> findAllByProductId(int productId);
+
+  record ScheduleRecipients(String appid, List<String> openids, ResultCode status) {}
+
+  ScheduleRecipients getWxScheduleRecipients(int productId);
 
   List<TimeScheduleEntity> findAllByAppidAndOpenidAndTaskName(String appid, String openid,
       String taskName);

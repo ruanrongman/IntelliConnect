@@ -35,6 +35,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import top.rslly.iot.models.AdminConfigEntity;
 import top.rslly.iot.models.WxProductActiveEntity;
 import top.rslly.iot.models.WxProductBindEntity;
 import top.rslly.iot.models.WxUserEntity;
@@ -45,6 +46,7 @@ import top.rslly.iot.services.wechat.WxProductBindServiceImpl;
 import top.rslly.iot.services.wechat.WxUserServiceImpl;
 import top.rslly.iot.utility.RedisUtil;
 import top.rslly.iot.utility.ai.ConversationMemoryPolicy;
+import top.rslly.iot.utility.ai.chain.Router;
 import top.rslly.iot.utility.ai.llm.LLM;
 import top.rslly.iot.utility.ai.llm.LLMFactory;
 import top.rslly.iot.utility.ai.llm.usage.LlmUsage;
@@ -56,6 +58,8 @@ import top.rslly.iot.utility.ai.llm.usage.LlmUsageTracker;
 class SmartRobotUsageTest {
   @Mock
   private DealWx dealWx;
+  @Mock
+  private Router router;
   @Mock
   private WxUserServiceImpl wxUserService;
   @Mock
@@ -78,6 +82,24 @@ class SmartRobotUsageTest {
     ReflectionTestUtils.setField(smartRobot, "smartRobotLLm", "vision-model");
     ReflectionTestUtils.setField(smartRobot, "conversationMemoryPolicy",
         new ConversationMemoryPolicy(128000, 0.5, 4));
+  }
+
+  @Test
+  void explicitZeroSkipsTheDefaultProductUsedForNewUsers() throws Exception {
+    var config = new AdminConfigEntity();
+    config.setSetValue("7");
+    when(adminConfigService.findAllBySetKey("wx_default_product")).thenReturn(List.of(config));
+    when(wxUserService.findAllByAppidAndOpenid("app", "user"))
+        .thenReturn(List.of(new WxUserEntity()));
+    var cleared = new WxProductActiveEntity();
+    cleared.setProductId(0);
+    when(productActiveService.findAllByAppidAndOpenid("app", "user"))
+        .thenReturn(List.of(), List.of(cleared));
+    smartRobot.smartSendContent("user", "首次对话", "app");
+    smartRobot.smartSendContent("user", "解绑后对话", "app");
+    verify(router).response("首次对话", "user", 7, "app");
+    verify(router).response("解绑后对话", "user", 0, "app");
+    verify(adminConfigService, times(1)).findAllBySetKey("wx_default_product");
   }
 
   @ParameterizedTest

@@ -31,10 +31,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import top.rslly.iot.models.TimeScheduleEntity;
 import top.rslly.iot.models.ScheduleTaskMode;
+import top.rslly.iot.services.agent.TimeScheduleService.ScheduleRecipients;
 import top.rslly.iot.services.agent.TimeScheduleServiceImpl;
 import top.rslly.iot.services.rodak.RodakConversation;
 import top.rslly.iot.services.rodak.RodakInboxService;
-import top.rslly.iot.services.wechat.WxProductActiveServiceImpl;
 import top.rslly.iot.utility.QuartzCronDateUtils;
 import top.rslly.iot.utility.QuartzManager;
 import top.rslly.iot.utility.ai.IcAiException;
@@ -43,8 +43,10 @@ import top.rslly.iot.utility.ai.LlmDiyUtility;
 import top.rslly.iot.utility.ai.ModelMessage;
 import top.rslly.iot.utility.ai.ModelMessageRole;
 import top.rslly.iot.utility.ai.llm.LLM;
+import top.rslly.iot.utility.ai.promptTemplate.StringUtils;
 import top.rslly.iot.utility.ai.prompts.ScheduleToolPrompt;
 import top.rslly.iot.utility.ai.toolAgent.AgentEventSourceListener;
+import top.rslly.iot.utility.result.ResultCode;
 import top.rslly.iot.utility.smartVoice.rodak.RodakVoiceRuntime;
 
 import java.text.ParseException;
@@ -64,8 +66,6 @@ import java.util.concurrent.locks.ReentrantLock;
 public class ScheduleTool implements BaseTool<String> {
   @Autowired
   private ScheduleToolPrompt scheduleToolPrompt;
-  @Autowired
-  private WxProductActiveServiceImpl wxProductActiveService;
   @Autowired
   private LlmDiyUtility llmDiyUtility;
   @Value("${ai.scheduleTool-llm}")
@@ -130,44 +130,35 @@ public class ScheduleTool implements BaseTool<String> {
 
     ModelMessage systemMessage =
         new ModelMessage(ModelMessageRole.SYSTEM.value(),
-            scheduleToolPrompt.getScheduleTool(appid, openid));
+            scheduleToolPrompt.getScheduleTool(appid, openid, productId));
     ModelMessage userMessage = new ModelMessage(ModelMessageRole.USER.value(), question);
     messages.add(systemMessage);
     messages.add(userMessage);
 
-    var finalObj = callLLMForThought(question, messages, queueMap, chatId, mcpIsTool, productId,
-        GlobalMessageContext.reasoningQueue(globalMessage));
-    if (finalObj == null) {
-      cleanupResources(chatId);
-      return "小主人抱歉哦，服务器现在繁忙。";
-    }
-    var obj = finalObj.getJSONObject("action");
-    String answer = (String) obj.get("answer");
-    JSONArray taskParameters = obj.getJSONArray("taskParameters");
+    String answer;
     try {
-      for (Object taskParameter : taskParameters) {
-        process_llm_result((JSONObject) taskParameter, openid, appid, chatId, productId);
-      }
-      if (queue != null && !mcpIsTool) {
-        queue.add("[DONE]");
-      }
-      cleanupResources(chatId);
-      return answer;
+      var finalObj = callLLMForThought(question, messages, chatId, mcpIsTool, productId,
+          GlobalMessageContext.reasoningQueue(globalMessage));
+      answer = finalObj == null ? "小主人抱歉哦，服务器现在繁忙。"
+          : processTasks(finalObj.getJSONObject("action"), openid, appid, chatId, productId);
     } catch (Exception e) {
-      log.info("LLM error: " + e.getMessage());
+      log.info("定时任务处理失败: {}", e.getMessage());
+      answer = "定时任务处理失败，请检查任务名称和时间。一次性任务至少需要提前20秒设置。";
+    } finally {
       cleanupResources(chatId);
-      if (appid != null && openid != null) {
-        return "不好意思，提醒任务设置失败了，请检查是否输入时间小于20秒或者没有表达清楚请求。";
-      } else
-        return "不好意思，提醒任务设置失败了，请检查是否没有绑定产品，输入时间小于20秒或者没有表达清楚请求。";
     }
+    if (queue != null && !mcpIsTool) {
+      queue.add(answer);
+      queue.add("[DONE]");
+    }
+    return answer;
   }
 
   /**
    * 调用LLM获取thought，支持流式和非流式
    */
   private JSONObject callLLMForThought(String question, List<ModelMessage> messages,
-      Map<String, Queue<String>> queueMap, String chatId, Boolean mcpIsTool, int productId,
+      String chatId, Boolean mcpIsTool, int productId,
       Queue<String> reasoningQueue) {
     LLM llm = llmDiyUtility.getDiyLlm(productId, llmName, "8");
     if (speedUp && !mcpIsTool) {
@@ -175,8 +166,9 @@ public class ScheduleTool implements BaseTool<String> {
       dataMap.remove(chatId);
 
       try {
+        // 模型可能在校验公众号绑定前就生成成功回复，执行完任务后再统一发送。
         llm.streamJsonChat(question, messages, true,
-            new AgentEventSourceListener(queueMap, chatId, this, "answer", true,
+            new AgentEventSourceListener(Map.of(), chatId, this, "answer", false,
                 reasoningQueue));
 
         Lock chatLock = lockMap.get(chatId);
@@ -233,95 +225,113 @@ public class ScheduleTool implements BaseTool<String> {
     lockMap.remove(chatId);
   }
 
-  public void process_llm_result(JSONObject jsonObject, String openid, String appid, String chatId,
-      int productId)
-      throws IcAiException, ParseException {
-
-    if (jsonObject.get("code").equals("200") || jsonObject.get("code").equals(200)) {
-      // 如果appid和openid不为空就直接执行，否则从wxProductActiveEntityList 循环获取
-      if (appid != null && openid != null) {
-        executeScheduleTask(jsonObject, openid, appid, chatId, productId);
-      } else {
-        var wxProductActiveEntityList = wxProductActiveService.findAllByProductId(productId);
-        if (wxProductActiveEntityList.isEmpty()) {
-          throw new IcAiException("您还没有绑定产品，请先绑定设备后再设置日程提醒");
-        }
-        for (var entity : wxProductActiveEntityList) {
-          String entityAppid = entity.getAppid();
-          String entityOpenid = entity.getOpenid();
-          executeScheduleTask(jsonObject, entityOpenid, entityAppid, chatId, productId);
+  private String processTasks(JSONObject action, String openid, String appid, String chatId,
+      int productId) throws IcAiException, ParseException {
+    JSONArray tasks = action.getJSONArray("taskParameters");
+    String answer = action.getString("answer");
+    if (StringUtils.isEmpty(answer)) {
+      throw new IcAiException("missing schedule answer");
+    }
+    boolean direct = StringUtils.isNotEmpty(appid) && StringUtils.isNotEmpty(openid);
+    ScheduleRecipients recipients = null;
+    for (int i = 0; i < tasks.size(); i++) {
+      var task = tasks.getJSONObject(i);
+      if (!"200".equals(task.getString("code"))) {
+        throw new IcAiException("llm response error");
+      }
+      String type = task.getString("taskType");
+      if ("query".equals(type)) {
+        continue;
+      }
+      if (!"set".equals(type) && !"cancel".equals(type)) {
+        throw new IcAiException("invalid schedule task type");
+      }
+      if (recipients == null) {
+        recipients = direct ? new ScheduleRecipients(appid, List.of(openid), ResultCode.SUCCESS)
+            : timeScheduleService.getWxScheduleRecipients(productId);
+        if (recipients.status() != ResultCode.SUCCESS) {
+          return recipients.status().getMessage();
         }
       }
-    } else
-      throw new IcAiException("llm response error");
+      if ("cancel".equals(type)) {
+        boolean cancelled = false;
+        for (String recipient : recipients.openids()) {
+          cancelled |= timeScheduleService.cancelSchedule(recipients.appid(), recipient,
+              task.getString("task_name"), direct ? null : productId);
+        }
+        if (!cancelled) {
+          return "没有找到可取消的同名定时任务。";
+        }
+        continue;
+      }
+      for (String recipient : recipients.openids()) {
+        createScheduleTask(task, recipient, recipients.appid(), chatId, productId);
+      }
+    }
+    return answer;
   }
 
-  private void executeScheduleTask(JSONObject jsonObject, String openid, String appid,
+  private void createScheduleTask(JSONObject jsonObject, String openid, String appid,
       String chatId, int productId) throws IcAiException, ParseException {
     String groupName = appid + ":" + openid;
     SimpleDateFormat formatter = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
     String repeat = jsonObject.getString("repeat");
     String taskName = jsonObject.getString("task_name");
-    String taskType = jsonObject.getString("taskType");
     String exec = jsonObject.getString("exec");
     String execCommand = jsonObject.getString("exec_command");
-    String cron = "";
-    if ("set".equals(taskType)) {
-      String timeStr = jsonObject.getString("time");
-      if ("true".equals(repeat)) {
-        cron = jsonObject.getString("cron");
-      } else {
-        var time = formatter.parse(timeStr);
-        if (time.before(new java.util.Date()))
-          throw new IcAiException("time is before now");
-        if (time.getTime() - new java.util.Date().getTime() < 20 * 1000)
-          throw new IcAiException("time is too near");
-        cron = QuartzCronDateUtils.getCron(time);
-      }
-      Boolean legacyExec = "true".equals(exec) ? Boolean.TRUE
-          : "false".equals(exec) ? Boolean.FALSE : null;
-      var mode = ScheduleTaskMode.resolve(jsonObject.getString("taskMode"), legacyExec);
-      if (mode == null || taskName == null || taskName.isBlank() || taskName.length() > 255
-          || mode == ScheduleTaskMode.EXECUTE && (execCommand == null || execCommand.isBlank())) {
-        throw new IcAiException("invalid schedule task");
-      }
-      if (!isValidCronExpression(cron)) {
-        throw new IcAiException("cron error");
-      }
-      // String uuid = UUID.randomUUID().toString();
-      if (timeScheduleService.findAllByAppidAndOpenidAndTaskName(appid, openid, taskName)
-          .isEmpty()) {
-        TimeScheduleEntity timeScheduleEntity = new TimeScheduleEntity();
-        timeScheduleEntity.setOpenid(openid);
-        timeScheduleEntity.setTaskName(taskName);
-        timeScheduleEntity.setCron(cron);
-        timeScheduleEntity.setAppid(appid);
-        timeScheduleEntity.setProductId(productId);
-        timeScheduleEntity.setExec(mode.value());
-        if (mode != ScheduleTaskMode.EXECUTE) {
-          execCommand = "";
-        }
-        if (execCommand.length() > 254) {
-          execCommand = execCommand.substring(0, 254);
-        }
-        timeScheduleEntity.setExecCommand(execCommand);
-        if (RodakConversation.isNativeTodo(timeScheduleEntity)) {
-          if (!timeScheduleService.createRodakTodo(timeScheduleEntity)) {
-            throw new IcAiException("unable to create Rodak todo");
-          }
-          return;
-        }
-        timeScheduleService.insert(timeScheduleEntity);
-        String jobChatId = RodakConversation.isRodakSchedule(appid)
-            ? RodakConversation.scheduleChatId(appid, openid, productId)
-            : chatId;
-        QuartzManager.addJob(taskName, groupName, taskName, groupName, RemindJob.class, cron,
-            openid, appid, mode.value(), jobChatId, productId, execCommand);
-      } else
-        throw new IcAiException("task name is duplicate");
-    } else if ("cancel".equals(taskType)) {
-      timeScheduleService.cancelSchedule(appid, openid, taskName);
+    String cron;
+    String timeStr = jsonObject.getString("time");
+    if ("true".equals(repeat)) {
+      cron = jsonObject.getString("cron");
+    } else {
+      var time = formatter.parse(timeStr);
+      if (time.before(new java.util.Date()))
+        throw new IcAiException("time is before now");
+      if (time.getTime() - new java.util.Date().getTime() < 20 * 1000)
+        throw new IcAiException("time is too near");
+      cron = QuartzCronDateUtils.getCron(time);
     }
+    Boolean legacyExec = "true".equals(exec) ? Boolean.TRUE
+        : "false".equals(exec) ? Boolean.FALSE : null;
+    var mode = ScheduleTaskMode.resolve(jsonObject.getString("taskMode"), legacyExec);
+    if (mode == null || taskName == null || taskName.isBlank() || taskName.length() > 255
+        || mode == ScheduleTaskMode.EXECUTE && (execCommand == null || execCommand.isBlank())) {
+      throw new IcAiException("invalid schedule task");
+    }
+    if (!isValidCronExpression(cron)) {
+      throw new IcAiException("cron error");
+    }
+    // String uuid = UUID.randomUUID().toString();
+    if (timeScheduleService.findAllByAppidAndOpenidAndTaskName(appid, openid, taskName)
+        .isEmpty()) {
+      TimeScheduleEntity timeScheduleEntity = new TimeScheduleEntity();
+      timeScheduleEntity.setOpenid(openid);
+      timeScheduleEntity.setTaskName(taskName);
+      timeScheduleEntity.setCron(cron);
+      timeScheduleEntity.setAppid(appid);
+      timeScheduleEntity.setProductId(productId);
+      timeScheduleEntity.setExec(mode.value());
+      if (mode != ScheduleTaskMode.EXECUTE) {
+        execCommand = "";
+      }
+      if (execCommand.length() > 254) {
+        execCommand = execCommand.substring(0, 254);
+      }
+      timeScheduleEntity.setExecCommand(execCommand);
+      if (RodakConversation.isNativeTodo(timeScheduleEntity)) {
+        if (!timeScheduleService.createRodakTodo(timeScheduleEntity)) {
+          throw new IcAiException("unable to create Rodak todo");
+        }
+        return;
+      }
+      timeScheduleService.insert(timeScheduleEntity);
+      String jobChatId = RodakConversation.isRodakSchedule(appid)
+          ? RodakConversation.scheduleChatId(appid, openid, productId)
+          : chatId;
+      QuartzManager.addJob(taskName, groupName, taskName, groupName, RemindJob.class, cron,
+          openid, appid, mode.value(), jobChatId, productId, execCommand);
+    } else
+      throw new IcAiException("task name is duplicate");
     log.info("obj:{}", jsonObject);
     log.info("time cron{}", cron);
   }

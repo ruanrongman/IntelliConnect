@@ -25,38 +25,24 @@ import org.springframework.stereotype.Component;
 public class WxBoundProductToolPrompt {
   private static final String wxProductBoundPrompt =
       """
-          Identify the product name and key to be bind or unbind based on the user's request
-          ## Output Format
-               ```json
-               {
-               "thought": "The thought of what to do and why.(use Chinese)",
-               "action":
-                   {
-                   "code": "If this is related to bind product output 200,else output 400",
-                   "answer": "Answer vivid,lively,kind and amiable(use Chinese)",
-                   "bind" : "if user want to bound output true,else output false",
-                   "productName": "The user needs to bind the product name",
-                   "productKey": "The product key"
-                   }
-               }
-               ```
-               ## few shot
-               if user input: help me bound the air product,the key is 12345
-               ```json
-               {
-               "thought": "用户想要绑定空调产品",
-               "action":
-                   {
-                   "code": "200",
-                   "answer": "Ok, I've understood, your product name is air and the key is 12345",
-                   "bind" : "true",
-                   "productName": "air",
-                   "productKey": "12345"
-                   }
-               }
-               ```
-               ## Attention
-               - Your output is JSON only and no explanation.
+          Identify what the user wants to do with their WeChat product bindings.
+          Return only a JSON object with an "action" object.
+          - To ask which products are already bound, use code 200 and operation "query".
+            Omit productName, productKey and answer.
+          - For an explicit request to bind or unbind, use code 200 and operation "bind" or
+            "unbind". Copy productName and productKey exactly from the user's request. If a
+            field is missing, omit it. Set answer to a short success message in Chinese and
+            omit the key from the message.
+          - For other requests or unclear intent, use code 400 and omit operation.
+          Use the user's original wording to distinguish questions about existing bindings from
+          requests to change a binding.
+
+          User: 我绑定了哪些产品？
+          {"action":{"code":200,"operation":"query"}}
+          User: 绑定 air 产品，密钥是 12345
+          {"action":{"code":200,"operation":"bind","productName":"air","productKey":"12345","answer":"已绑定 air 产品。"}}
+          User: 解除绑定 air 产品，密钥是 12345
+          {"action":{"code":200,"operation":"unbind","productName":"air","productKey":"12345","answer":"已解除 air 产品的绑定。"}}
           """;
 
   public String getWxProductBoundTool() {

@@ -20,6 +20,7 @@
 package top.rslly.iot.services.agent;
 
 import org.quartz.CronExpression;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
@@ -62,8 +63,8 @@ public class TimeScheduleServiceImpl implements TimeScheduleService {
   private ProductRepository productRepository;
   @Resource
   private WxProductBindRepository wxProductBindRepository;
-  @Resource
-  private WxProductActiveRepository wxProductActiveRepository;
+  @Value("${wx.appid}")
+  private String wxAppid;
   @Resource
   private UserProductBindRepository userProductBindRepository;
   @Resource
@@ -78,6 +79,24 @@ public class TimeScheduleServiceImpl implements TimeScheduleService {
   @Override
   public List<TimeScheduleEntity> findAllByAppidAndOpenid(String appid, String openid) {
     return timeScheduleRepository.findAllByAppidAndOpenid(appid, openid);
+  }
+
+  @Override
+  public List<TimeScheduleEntity> findAllByProductId(int productId) {
+    return timeScheduleRepository.findAllByProductId(productId);
+  }
+
+  @Override
+  public ScheduleRecipients getWxScheduleRecipients(int productId) {
+    var bindings = wxProductBindRepository.findScheduleBindings(productId, wxAppid);
+    if (bindings.isEmpty()) {
+      return new ScheduleRecipients(wxAppid, List.of(), ResultCode.SCHEDULE_WECHAT_NOT_BOUND);
+    }
+    // 只绑定一个产品的公众号用户无需手动切换产品。
+    var openids = bindings.stream().filter(WxProductBindRepository.ScheduleBinding::isSelected)
+        .map(WxProductBindRepository.ScheduleBinding::getOpenid).toList();
+    return new ScheduleRecipients(wxAppid, openids,
+        openids.isEmpty() ? ResultCode.SCHEDULE_PRODUCT_NOT_ACTIVE : ResultCode.SUCCESS);
   }
 
   @Override
@@ -194,10 +213,13 @@ public class TimeScheduleServiceImpl implements TimeScheduleService {
       return saveNewTodo(schedule) ? ResultTool.success(List.of(schedule))
           : ResultTool.fail(ResultCode.PARAM_NOT_VALID);
     }
+    var recipients = getWxScheduleRecipients(productId);
+    if (recipients.status() != ResultCode.SUCCESS) {
+      return ResultTool.fail(recipients.status());
+    }
     List<TimeScheduleEntity> saved = new ArrayList<>();
-    for (var recipient : wxProductActiveRepository.findAllByProductId(productId)) {
-      String appid = recipient.getAppid();
-      String openid = recipient.getOpenid();
+    String appid = recipients.appid();
+    for (String openid : recipients.openids()) {
       if (timeScheduleRepository.findAllByAppidAndOpenidAndTaskName(appid, openid, name)
           .isEmpty()) {
         var schedule = newSchedule(appid, openid, productId, name, cron, mode, command);
@@ -291,10 +313,13 @@ public class TimeScheduleServiceImpl implements TimeScheduleService {
   }
 
   @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
-  public void cancelSchedule(String appid, String openid, String name) {
+  public boolean cancelSchedule(String appid, String openid, String name, Integer productId) {
     lockRecipient(appid, openid);
-    timeScheduleRepository.findAllLockedByAppidAndOpenidAndTaskName(appid, openid, name)
-        .forEach(this::deleteSchedule);
+    var matches = timeScheduleRepository
+        .findAllLockedByAppidAndOpenidAndTaskName(appid, openid, name)
+        .stream().filter(row -> productId == null || productId.equals(row.getProductId())).toList();
+    matches.forEach(this::deleteSchedule);
+    return !matches.isEmpty();
   }
 
   private void deleteSchedule(TimeScheduleEntity schedule) {
