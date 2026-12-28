@@ -67,7 +67,7 @@ public class LlmDiyUtility {
               providerInformation.get(0).getAppKey(),
               Boolean.TRUE.equals(productLlmModelEntity.getThinking()),
               LLMFactory.normalizeThinkingBudget(productLlmModelEntity.getThinkingBudget()),
-              webSearchEnabled);
+              webSearchEnabled, productLlmModelEntity.getReasoningEffort());
 
         } else {
           return LLMFactory.getLLM(llmName, webSearchEnabled);

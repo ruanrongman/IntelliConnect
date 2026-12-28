@@ -92,6 +92,20 @@ test('status bar edge cases', () => {
   assert.deepEqual(written.rows[3], { label: '缓存写入', value: '512 tok' })
 })
 
+test('compaction updates the context ring without changing cumulative usage', () => {
+  const estimate = { contextTokens: 600, contextWindowTokens: 300000 }
+  const actual = usageStatus(summary)
+  const compacted = usageStatus(summary, estimate)
+  assert.equal(compacted.total, actual.total)
+  assert.deepEqual(compacted.rows, actual.rows)
+  assert.deepEqual(compacted.context, {
+    estimated: true, percent: 0.2, label: '<1%', detail: '600 / 300,000 tok',
+  })
+  assert.deepEqual(usageStatus(null, estimate).context, compacted.context)
+  assert.equal(usageStatus(null, { ...estimate, contextTokens: 6000 }).context.label, '≈2%')
+  assert.deepEqual(usageStatus(summary, { ...estimate, contextWindowTokens: 0 }), actual)
+})
+
 test('compact token counts', () => {
   assert.equal(formatCompactTokens(980), '980')
   assert.equal(formatCompactTokens(1000), '1K')

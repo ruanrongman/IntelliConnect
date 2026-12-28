@@ -34,6 +34,7 @@ public class ProductLlmModelEntity {
   private String toolsId;
   private Boolean thinking = false;
   private Integer thinkingBudget = 1024;
+  private String reasoningEffort;
 
   @Basic
   @Column(name = "model_name")
@@ -106,6 +107,15 @@ public class ProductLlmModelEntity {
     this.thinkingBudget = thinkingBudget;
   }
 
+  @Column(name = "reasoning_effort", length = 16)
+  public String getReasoningEffort() {
+    return reasoningEffort;
+  }
+
+  public void setReasoningEffort(String reasoningEffort) {
+    this.reasoningEffort = reasoningEffort;
+  }
+
   @Override
   public boolean equals(Object o) {
     if (this == o)
@@ -116,11 +126,13 @@ public class ProductLlmModelEntity {
     return id == that.id && productId == that.productId && providerId == that.providerId
         && Objects.equals(modelName, that.modelName) && Objects.equals(toolsId, that.toolsId)
         && Objects.equals(thinking, that.thinking)
-        && Objects.equals(thinkingBudget, that.thinkingBudget);
+        && Objects.equals(thinkingBudget, that.thinkingBudget)
+        && Objects.equals(reasoningEffort, that.reasoningEffort);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(id, modelName, toolsId, productId, providerId, thinking, thinkingBudget);
+    return Objects.hash(id, modelName, toolsId, productId, providerId, thinking, thinkingBudget,
+        reasoningEffort);
   }
 }

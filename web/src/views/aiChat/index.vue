@@ -41,11 +41,14 @@
         v-model="inputText"
         :selected-files="selectedFiles"
         :usage="activeConversationUsage"
+        :context-estimate="activeContextEstimate"
         :streaming="streaming"
+        :compacting="compacting"
         :can-send="canSend"
         :workspace-enabled="Boolean(selectedProductId && activeChatId)"
         :accepted-file-extensions="acceptedFileExtensions"
         @submit="sendMessage"
+        @compact="compactConversation"
         @stop="stopStream"
         @select-file="selectFile"
         @paste="handlePaste"
@@ -111,13 +114,16 @@ const loadingConversations = ref(false)
 const deletingChatId = ref('')
 const conversationViews = new Map()
 const streamContexts = reactive(new Map())
+const compactionRequests = reactive(new Map())
 const streaming = computed(() => streamContexts.has(activeChatId.value))
+const compacting = computed(() => compactionRequests.has(activeChatId.value))
 const streamingChatIds = computed(() => Array.from(streamContexts.keys()))
 const statusText = ref('正在加载产品...')
 const statusType = ref('')
 const messageListRef = ref(null)
 let scrollFrameId = 0
 let historyRequestSequence = 0
+let conversationRequestSequence = 0
 const historyPagination = reactive({
   current: 1,
   pageSize: 20,
@@ -143,12 +149,15 @@ const activeProductName = computed(() =>
 
 
 const canSend = computed(() =>
-  Boolean(activeChatId.value && (inputText.value.trim() || selectedFiles.value.length) && !streaming.value)
+  Boolean(activeChatId.value && (inputText.value.trim() || selectedFiles.value.length)
+    && !streaming.value && !compacting.value)
 )
 
 // Token usage of each whole conversation (chatId -> summary), shown under the input.
 const conversationUsage = reactive(new Map())
 const activeConversationUsage = computed(() => conversationUsage.get(activeChatId.value) || null)
+const compactedContext = reactive(new Map())
+const activeContextEstimate = computed(() => compactedContext.get(activeChatId.value) || null)
 
 async function loadConversationUsage(productId, chatId) {
   if (!productId || !chatId) {
@@ -181,6 +190,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   streamContexts.forEach((context) => context.abortController.abort())
   streamContexts.clear()
+  compactionRequests.forEach((controller) => controller.abort())
+  compactionRequests.clear()
   if (scrollFrameId) {
     window.cancelAnimationFrame(scrollFrameId)
   }
@@ -231,8 +242,10 @@ async function refreshProducts() {
 }
 
 async function loadConversations(productId, preserveActive = true) {
+  const requestSequence = ++conversationRequestSequence
   if (!productId) {
     conversations.value = []
+    loadingConversations.value = false
     return
   }
   loadingConversations.value = true
@@ -269,6 +282,9 @@ async function loadConversations(productId, preserveActive = true) {
     })
   } catch (error) {
     console.warn('Conversation list failed:', error)
+  }
+  if (requestSequence !== conversationRequestSequence) {
+    return
   }
   if (String(selectedProductId.value) !== String(productId)) {
     loadingConversations.value = false
@@ -528,6 +544,10 @@ async function deleteConversation(conversation) {
     antMessage.warning('请先停止该对话的回复生成。')
     return
   }
+  if (compactionRequests.has(chatId)) {
+    antMessage.warning('请等待该对话的压缩完成。')
+    return
+  }
   const productId = selectedProductId.value
   const conversationIndex = conversations.value.findIndex((item) => item.chatId === chatId)
   const wasActive = chatId === activeChatId.value
@@ -543,6 +563,7 @@ async function deleteConversation(conversation) {
       }
     }
     conversationViews.delete(chatId)
+    compactedContext.delete(chatId)
     if (String(selectedProductId.value) !== String(productId)) {
       antMessage.success('对话已删除。')
       return
@@ -646,6 +667,58 @@ function createUuid() {
   return `${hex.slice(0, 4).join('')}-${hex.slice(4, 6).join('')}-${hex.slice(6, 8).join('')}-${hex.slice(8, 10).join('')}-${hex.slice(10).join('')}`
 }
 
+async function compactConversation() {
+  const productId = selectedProductId.value
+  const chatId = activeChatId.value
+  if (!productId || !chatId || streaming.value || compacting.value || deletingChatId.value === chatId) {
+    return
+  }
+  const submittedInput = inputText.value
+  const controller = new AbortController()
+  compactionRequests.set(chatId, controller)
+  updateConversationStatus(chatId, '正在压缩会话上下文…')
+  try {
+    await streamAiControl({
+      productId,
+      chatId,
+      streamId: createStreamId(),
+      content: '/压缩',
+      signal: controller.signal,
+      onCompaction: ({ memoryId, summary, contextTokens, contextWindowTokens }) => {
+        compactedContext.set(chatId, { contextTokens, contextWindowTokens })
+        if (String(selectedProductId.value) !== String(productId)) {
+          return
+        }
+        const conversation = conversations.value.find((item) => item.chatId === chatId)
+        if (conversation) {
+          Object.assign(conversation, {
+            id: memoryId,
+            fullContent: summary,
+            title: getFirstSentence(summary),
+            isDraft: false,
+          })
+        }
+        if (!conversation || loadingConversations.value) {
+          void loadConversations(productId, true)
+        }
+      },
+      onComplete: (result) => {
+        clearSubmittedInput(chatId, submittedInput)
+        updateConversationStatus(chatId, result)
+        antMessage.info(result)
+      },
+    })
+  } catch (error) {
+    if (error.name !== 'AbortError') {
+      const text = error.message || '会话上下文压缩失败，请重试。'
+      updateConversationStatus(chatId, text, 'warn')
+      antMessage.error(text)
+    }
+  } finally {
+    compactionRequests.delete(chatId)
+  }
+}
+
 async function sendMessage() {
   if (!canSend.value) {
     return
@@ -655,6 +728,10 @@ async function sendMessage() {
   const conversationMessages = messages.value
   const submittedInput = inputText.value
   const text = submittedInput.trim()
+  if (text === '/压缩' || text.toLowerCase() === '/compact') {
+    await compactConversation()
+    return
+  }
   const requestText = text || '请阅读上传文件。'
   const files = [...selectedFiles.value]
   inputText.value = ''
@@ -711,6 +788,9 @@ async function sendMessage() {
       onUsage: (usage) => {
         receivedUsage = true
         assistantMessage.usage = usage
+        if (usage.reportedCalls > 0 && usage.maxPromptTokens > 0 && usage.contextWindowTokens > 0) {
+          compactedContext.delete(conversationChatId)
+        }
         conversationUsage.set(
           conversationChatId,
           addTurnUsage(conversationUsage.get(conversationChatId), usage)

@@ -187,6 +187,16 @@ public class AiServiceImpl implements AiService {
       // Flush headers immediately and keep the connection alive even during file parsing,
       // tool execution, or the final history/database write after the queue's DONE signal.
       emitter.send(SseEmitter.event().comment("connected"));
+      String content = aiControl.getContent().trim();
+      if ("/压缩".equals(content) || "/compact".equalsIgnoreCase(content)) {
+        heartbeat = startStreamHeartbeat(emitter, connectionClosed, STREAM_HEARTBEAT_INTERVAL_MS);
+        if (multipartFiles != null && multipartFiles.length > 0) {
+          sendCompactionError(emitter, "请单独发送压缩指令。");
+        } else {
+          compactConversation(aiControl.getProductId(), conversationChatId, emitter);
+        }
+        return;
+      }
       long lastHeartbeatNanos = System.nanoTime();
       DocumentPrompt documentPrompt = buildDocumentPrompt(aiControl.getContent(), multipartFiles);
       if (isStreamInputTooLong(documentPrompt.modelContent())) {
@@ -277,6 +287,26 @@ public class AiServiceImpl implements AiService {
       reasoningQueueMap.remove(streamChatId);
       emitter.complete();
     }
+  }
+
+  private void compactConversation(int productId, String chatId, SseEmitter emitter)
+      throws IOException {
+    var result = router.compactConversation(productId, chatId);
+    switch (result.status()) {
+      case COMPACTED -> {
+        sendSseEvent(emitter, "compaction", result);
+        sendSseEvent(emitter, "complete", "会话上下文已压缩。");
+      }
+      case NO_OLDER_TURNS -> sendSseEvent(emitter, "complete", "当前没有可压缩的较早对话。");
+      case BUSY -> sendCompactionError(emitter, "当前会话正在处理其他请求，请稍后压缩。");
+      case FAILED -> sendCompactionError(emitter, "会话上下文压缩失败，请重试。");
+    }
+  }
+
+  private void sendCompactionError(SseEmitter emitter, String message) throws IOException {
+    JsonResult<?> result = ResultTool.fail(ResultCode.COMMON_FAIL);
+    result.setErrorMsg(message);
+    sendSseEvent(emitter, "error", result);
   }
 
   private Thread startStreamHeartbeat(SseEmitter emitter, AtomicBoolean connectionClosed,

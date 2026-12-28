@@ -127,9 +127,23 @@ export function addTurnUsage(total, turn) {
  * Status bar under the chat input and the card it opens on click. Null when there is nothing to
  * show. total = all input + output tokens of the conversation.
  */
-export function usageStatus(summary) {
+export function usageStatus(summary, contextEstimate) {
+  const contextTokens = Number(contextEstimate?.contextTokens)
+  const windowTokens = Number(contextEstimate?.contextWindowTokens)
+  const contextRate = formatCompactRate(contextTokens / windowTokens)
+  const estimatedContext = Number.isFinite(contextTokens) && contextTokens >= 0
+    && Number.isFinite(windowTokens) && windowTokens > 0
+    ? {
+        estimated: true,
+        percent: Math.min(100, (contextTokens / windowTokens) * 100),
+        label: contextRate.startsWith('<') ? contextRate : `≈${contextRate}`,
+        detail: `${formatTokens(contextTokens)} / ${formatTokens(windowTokens)} tok`,
+      }
+    : null
   if (!hasUsage(summary)) {
-    return null
+    return estimatedContext
+      ? { scope: '当前会话', chip: '上下文估算', total: '—', rows: [], context: estimatedContext }
+      : null
   }
   const reported = Number(summary.reportedCalls) > 0
   const prompt = Number(summary.promptTokens) || 0
@@ -145,13 +159,13 @@ export function usageStatus(summary) {
       : '服务商未返回用量',
     total: reported ? `${formatTokens(total)} tok` : '—',
     rows: [],
-    context: hasContext
+    context: estimatedContext || (hasContext
       ? {
           percent: Math.min(100, Math.max(0, (Number(summary.contextUsage) || 0) * 100)),
           label: formatCompactRate(summary.contextUsage),
           detail: `${formatTokens(summary.maxPromptTokens)} / ${formatTokens(summary.contextWindowTokens)} tok`,
         }
-      : null,
+      : null),
   }
   if (!reported) {
     return status

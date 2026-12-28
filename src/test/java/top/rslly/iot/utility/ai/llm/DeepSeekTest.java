@@ -20,6 +20,7 @@
 package top.rslly.iot.utility.ai.llm;
 
 import com.openai.core.JsonValue;
+import com.openai.models.ReasoningEffort;
 import com.openai.models.chat.completions.ChatCompletionCreateParams;
 import com.openai.models.chat.completions.ChatCompletionMessageFunctionToolCall;
 import com.openai.models.chat.completions.ChatCompletionMessageToolCall;
@@ -263,6 +264,51 @@ class DeepSeekTest {
     Assertions.assertEquals(Boolean.FALSE,
         disabledBody.get("enable_thinking").convert(Boolean.class));
     Assertions.assertFalse(disabledBody.containsKey("thinking_budget"));
+  }
+
+  @Test
+  void customFactoryUpdatesReasoningEffortAndRestoresProviderDefaultsWhenCleared()
+      throws Exception {
+    String model = "qwen4-max";
+    String baseUrl = "https://dashscope.aliyuncs.com/compatible-mode";
+    String apiKey = "reasoning-test-key";
+    DeepSeek low = (DeepSeek) LLMFactory.getLLM(model, baseUrl, apiKey, true, 256, false, "low");
+    DeepSeek high = (DeepSeek) LLMFactory.getLLM(model, baseUrl, apiKey, true, 256, false, "high");
+    DeepSeek off = (DeepSeek) LLMFactory.getLLM(model, baseUrl, apiKey, false, 256, false, "high");
+    DeepSeek cleared = (DeepSeek) LLMFactory.getLLM(model, baseUrl, apiKey, true, 256, false, null);
+
+    Assertions.assertNotSame(low, high);
+    Assertions.assertSame(high,
+        LLMFactory.getLLM(model, baseUrl, apiKey, true, 256, false, "high"));
+    Assertions.assertEquals(ReasoningEffort.LOW,
+        buildTextParams(low).reasoningEffort().orElseThrow());
+    ChatCompletionCreateParams highParams = buildFunctionParams(high, List.of(), false);
+    Assertions.assertEquals(ReasoningEffort.HIGH, highParams.reasoningEffort().orElseThrow());
+    Assertions.assertTrue(highParams.temperature().isEmpty());
+    Assertions.assertTrue(highParams.topP().isEmpty());
+    Assertions.assertFalse(highParams._additionalBodyProperties().containsKey("enable_thinking"));
+    Assertions.assertFalse(highParams._additionalBodyProperties().containsKey("thinking_budget"));
+    Assertions.assertEquals(ReasoningEffort.NONE,
+        buildTextParams(off).reasoningEffort().orElseThrow());
+
+    ChatCompletionCreateParams legacy = buildTextParams(cleared);
+    Assertions.assertTrue(legacy.reasoningEffort().isEmpty());
+    Assertions.assertTrue(legacy.temperature().isPresent());
+    Assertions.assertTrue(legacy.topP().isPresent());
+    Assertions.assertEquals(Boolean.TRUE,
+        legacy._additionalBodyProperties().get("enable_thinking").convert(Boolean.class));
+    Assertions.assertEquals(256,
+        legacy._additionalBodyProperties().get("thinking_budget").convert(Integer.class));
+  }
+
+  @Test
+  void standardReasoningEffortReplacesOfficialDeepSeekThinkingObject() throws Exception {
+    DeepSeek model = (DeepSeek) LLMFactory.getLLM("deepseek-v4-pro",
+        "https://api.deepseek.com", "reasoning-test-key", false, 256, false, "high");
+
+    ChatCompletionCreateParams params = buildTextParams(model);
+    Assertions.assertEquals(ReasoningEffort.NONE, params.reasoningEffort().orElseThrow());
+    Assertions.assertFalse(params._additionalBodyProperties().containsKey("thinking"));
   }
 
   @Test

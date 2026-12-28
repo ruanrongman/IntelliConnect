@@ -93,6 +93,7 @@ class ProductLlmModelServiceImplTest {
   @Test
   void pagesAllModelsForAdmin() {
     ProductLlmModelEntity model = model(3, 7, 5);
+    model.setReasoningEffort("high");
     when(productLlmModelRepository.findAll(any(Pageable.class)))
         .thenReturn(new PageImpl<>(List.of(model), PageRequest.of(1, 10), 21));
     when(llmProviderInformationRepository.findAllByIdIn(List.of(5)))
@@ -109,6 +110,7 @@ class ProductLlmModelServiceImplTest {
     assertEquals(7, result.getProductId());
     assertEquals(5, result.getProviderId());
     assertEquals("dashscope-ronger (ruan)", result.getProviderName());
+    assertEquals("high", result.getReasoningEffort());
     assertEquals(21, page.getTotalElements());
     ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
     verify(productLlmModelRepository).findAll(pageableCaptor.capture());
@@ -221,11 +223,14 @@ class ProductLlmModelServiceImplTest {
     request.setProviderId(5);
     request.setToolsId("image");
     request.setModelName("vision-model");
+    request.setReasoningEffort(existing ? null : "low");
     when(productRepository.findAllById(7)).thenReturn(List.of(new ProductEntity()));
     when(llmProviderInformationRepository.findAllById(5))
         .thenReturn(List.of(provider(5, "vision-provider", null)));
+    ProductLlmModelEntity previous = model(77, 7, 5);
+    previous.setReasoningEffort("high");
     when(productLlmModelRepository.findAllByProductIdAndToolsId(7, "image"))
-        .thenReturn(existing ? List.of(model(77, 7, 5)) : List.of());
+        .thenReturn(existing ? List.of(previous) : List.of());
     when(productLlmModelRepository.save(any(ProductLlmModelEntity.class)))
         .thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -237,6 +242,7 @@ class ProductLlmModelServiceImplTest {
     assertEquals("vision-model", saved.getModelName());
     assertEquals(7, saved.getProductId());
     assertEquals(5, saved.getProviderId());
+    assertEquals(request.getReasoningEffort(), saved.getReasoningEffort());
     if (existing) {
       assertEquals(77, saved.getId());
     }

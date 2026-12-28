@@ -159,6 +159,59 @@ class RouterFunctionHistoryTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
+  void manualCompactionBelowThresholdOnlyTrimsTheCacheAfterSummarizing(boolean saved) {
+    List<ModelMessage> history = new ArrayList<>();
+    for (int turn = 1; turn <= 5; turn++) {
+      history.add(new ModelMessage("user", "question", "r" + turn));
+      history.add(new ModelMessage("assistant", "answer", "r" + turn));
+    }
+    when(redisUtil.get("memorychat")).thenReturn(history);
+    when(redisUtil.get(GlobalMessageContext.memoryRevisionKey("chat"))).thenReturn(0L, 1L);
+    var savedMemory = new top.rslly.iot.models.AgentMemoryEntity();
+    savedMemory.setId(23);
+    savedMemory.setContent("摘要");
+    when(memoryTool.compact(eq(history.subList(0, 2)), anyMap()))
+        .thenReturn(saved ? savedMemory : null);
+    if (saved) {
+      when(redisUtil.set("memorychat", history.subList(2, 10), 48 * 3600L)).thenReturn(true);
+    }
+
+    var result = router.compactConversation(1, "chat");
+    assertEquals(saved ? Router.CompactionStatus.COMPACTED : Router.CompactionStatus.FAILED,
+        result.status());
+    if (saved) {
+      assertEquals(23, result.memoryId());
+      assertEquals("摘要", result.summary());
+      assertEquals(128000L, result.contextWindowTokens());
+      assertEquals(ConversationMemoryPolicy.estimateMessageTokens(history.subList(2, 10))
+          + ConversationMemoryPolicy.estimateText("摘要"), result.contextTokens());
+    }
+    verify(memoryTool).compact(eq(history.subList(0, 2)), anyMap());
+    verify(redisUtil, times(saved ? 1 : 0))
+        .set(eq("memorychat"), eq(history.subList(2, 10)), eq(48 * 3600L));
+    verifyNoInteractions(historyMessageEntityService, functionCallingRouterTool);
+  }
+
+  @Test
+  void manualCompactionSkipsWhenThereAreNoOlderTurnsOrWhenAReplyIsActive() {
+    List<ModelMessage> history = List.of(
+        new ModelMessage("user", "question", "r1"),
+        new ModelMessage("assistant", "answer", "r1"));
+    when(redisUtil.get("memorychat")).thenReturn(history);
+    when(redisUtil.get(GlobalMessageContext.memoryRevisionKey("chat"))).thenReturn(0L);
+    assertEquals(Router.CompactionStatus.NO_OLDER_TURNS,
+        router.compactConversation(1, "chat").status());
+    verifyNoInteractions(memoryTool);
+
+    when(functionCallingRouterTool.run(anyString(), anyMap())).thenAnswer(invocation -> {
+      assertEquals(Router.CompactionStatus.BUSY, router.compactConversation(1, "chat").status());
+      return FunctionResult.directReply("answer");
+    });
+    assertEquals("answer", router.response("hello", "chat", 1));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
   void fullPromptBudgetControlsCompactionBeforeModelCall(boolean aboveThreshold) {
     List<ModelMessage> history = new ArrayList<>();
     // Local history estimate disagrees with the model-aware budget in both directions.

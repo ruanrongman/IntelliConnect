@@ -140,6 +140,52 @@ class AiServiceImplTest {
   }
 
   @Test
+  void compactsTheSelectedConversationWithoutStartingAChatTurn() throws Exception {
+    AiControl control = validStreamControl();
+    control.setChatId(CHAT_ID);
+    control.setContent(" /压缩 ");
+    when(agentMemoryService.isChatIdValidForProduct(1, CHAT_ID)).thenReturn(true);
+    var result = new Router.CompactionResult(Router.CompactionStatus.COMPACTED, 12, "摘要",
+        600, 300000);
+    when(router.compactConversation(1, CHAT_ID)).thenReturn(result);
+    SseEmitter emitter = org.mockito.Mockito.mock(SseEmitter.class);
+
+    invokeStream(control, "compact", emitter);
+
+    verify(router).compactConversation(1, CHAT_ID);
+    org.mockito.Mockito.verifyNoMoreInteractions(router);
+    org.mockito.Mockito.verifyNoInteractions(workspaceService);
+    ArgumentCaptor<SseEmitter.SseEventBuilder> events =
+        ArgumentCaptor.forClass(SseEmitter.SseEventBuilder.class);
+    verify(emitter, atLeastOnce()).send(events.capture());
+    List<List<Object>> sent = events.getAllValues().stream()
+        .map(builder -> builder.build().stream().map(item -> item.getData()).toList())
+        .toList();
+    assertEquals(3, sent.size());
+    assertTrue(isEvent(sent.get(1), "compaction"));
+    assertTrue(sent.get(1).contains(result));
+    assertTrue(isEvent(sent.get(2), "complete"));
+    assertTrue(sent.get(2).contains("会话上下文已压缩。"));
+  }
+
+  @Test
+  void rejectsCompactionOfConversationOutsideTheAuthorizedProduct() throws Exception {
+    AiControl control = validStreamControl();
+    control.setChatId(CHAT_ID);
+    control.setContent("/compact");
+    SseEmitter emitter = org.mockito.Mockito.mock(SseEmitter.class);
+
+    invokeStream(control, "compact-invalid-chat", emitter);
+
+    org.mockito.Mockito.verifyNoInteractions(router, workspaceService);
+    ArgumentCaptor<SseEmitter.SseEventBuilder> events =
+        ArgumentCaptor.forClass(SseEmitter.SseEventBuilder.class);
+    verify(emitter).send(events.capture());
+    assertTrue(isEvent(events.getValue().build().stream().map(item -> item.getData()).toList(),
+        "error"));
+  }
+
+  @Test
   void sendsHeartbeatsWhileNoModelDataIsAvailableAndStopsAfterClosure() throws Exception {
     SseEmitter emitter = org.mockito.Mockito.mock(SseEmitter.class);
     AtomicBoolean closed = new AtomicBoolean();

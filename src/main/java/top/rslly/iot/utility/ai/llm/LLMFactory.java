@@ -216,14 +216,21 @@ public class LLMFactory {
 
   public static LLM getLLM(String llmName, String baseUrl, String apiKey,
       boolean enableThinking, int thinkingBudget, boolean webSearchEnabled) {
+    return getLLM(llmName, baseUrl, apiKey, enableThinking, thinkingBudget, webSearchEnabled, null);
+  }
+
+  public static LLM getLLM(String llmName, String baseUrl, String apiKey,
+      boolean enableThinking, int thinkingBudget, boolean webSearchEnabled,
+      String reasoningEffort) {
     if (llmName == null || llmName.trim().isEmpty()) {
       return null;
     }
     int normalizedThinkingBudget = normalizeThinkingBudget(thinkingBudget);
     return cached(cacheKey(baseUrl, llmName, apiKey, enableThinking, normalizedThinkingBudget,
-        webSearchEnabled),
+        webSearchEnabled, reasoningEffort),
         () -> new DeepSeek(baseUrl, llmName, apiKey, enableThinking,
-            normalizedThinkingBudget, temperature, topP, webSearchEnabled, requestTimeout));
+            normalizedThinkingBudget, temperature, topP, webSearchEnabled, requestTimeout,
+            reasoningEffort));
   }
 
   public static int normalizeThinkingBudget(Integer thinkingBudget) {
@@ -241,12 +248,20 @@ public class LLMFactory {
 
   private static String cacheKey(String baseUrl, String modelName, String apiKey,
       boolean enableThinking, int thinkingBudget, boolean webSearchEnabled) {
+    return cacheKey(baseUrl, modelName, apiKey, enableThinking, thinkingBudget, webSearchEnabled,
+        null);
+  }
+
+  private static String cacheKey(String baseUrl, String modelName, String apiKey,
+      boolean enableThinking, int thinkingBudget, boolean webSearchEnabled,
+      String reasoningEffort) {
     return String.join("|",
         baseUrl == null ? "" : baseUrl,
         modelName == null ? "" : modelName,
         apiKey == null ? "" : apiKey,
         Boolean.toString(enableThinking),
         Integer.toString(thinkingBudget),
-        Boolean.toString(webSearchEnabled));
+        Boolean.toString(webSearchEnabled),
+        reasoningEffort == null ? "" : reasoningEffort);
   }
 }

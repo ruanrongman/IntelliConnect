@@ -20,6 +20,8 @@
 package top.rslly.iot.utility.ai.tools;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -37,6 +39,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import top.rslly.iot.models.AgentMemoryEntity;
 import top.rslly.iot.param.request.AgentMemory;
 import top.rslly.iot.services.agent.AgentMemoryServiceImpl;
 import top.rslly.iot.utility.RedisUtil;
@@ -68,11 +71,11 @@ class MemoryToolTest {
     when(llmDiyUtility.getDiyLlm(1, "memory-model", "memory")).thenReturn(llm);
     when(agentMemoryService.findAllByChatId("chat-1")).thenReturn(List.of());
     when(memoryToolPrompt.getMemoryToolPrompt("")).thenReturn("system");
-    when(llm.commonChat(anyString(), anyList(), eq(false))).thenReturn("summary");
   }
 
   @Test
   void skipsSummaryWriteWhenConversationWasDeleted() {
+    when(llm.commonChat(anyString(), anyList(), eq(false))).thenReturn("summary");
     Map<String, Object> context = context(0L);
     when(redisUtil.get(GlobalMessageContext.memoryRevisionKey("chat-1"))).thenReturn(1L);
 
@@ -83,6 +86,7 @@ class MemoryToolTest {
 
   @Test
   void writesSummaryWhenRevisionStillMatches() {
+    when(llm.commonChat(anyString(), anyList(), eq(false))).thenReturn("summary");
     Map<String, Object> context = context(2L);
     when(redisUtil.get(GlobalMessageContext.memoryRevisionKey("chat-1"))).thenReturn(2L);
 
@@ -92,6 +96,23 @@ class MemoryToolTest {
     verify(agentMemoryService).insertAndUpdate(memoryCaptor.capture());
     assertEquals("chat-1", memoryCaptor.getValue().getChatId());
     assertEquals("summary", memoryCaptor.getValue().getContent());
+  }
+
+  @Test
+  void manualCompactionAcceptsOnlyAValidSummary() {
+    when(llm.jsonChat(anyString(), anyList(), eq(false))).thenReturn(
+        com.alibaba.fastjson.JSON.parseObject("{\"action\":{\"answer\":\"provider failed\"}}"),
+        com.alibaba.fastjson.JSON.parseObject("{\"summary\":\"有效摘要\"}"));
+
+    assertNull(memoryTool.compact(conversation(), context(0L)));
+    verify(agentMemoryService, never()).insertAndUpdate(org.mockito.ArgumentMatchers.any());
+    AgentMemoryEntity saved = new AgentMemoryEntity();
+    when(agentMemoryService.insertAndUpdate(org.mockito.ArgumentMatchers.any())).thenReturn(saved);
+    assertSame(saved, memoryTool.compact(conversation(), context(0L)));
+    verify(redisUtil).incr(GlobalMessageContext.memoryRevisionKey("chat-1"), 1);
+    ArgumentCaptor<AgentMemory> memoryCaptor = ArgumentCaptor.forClass(AgentMemory.class);
+    verify(agentMemoryService).insertAndUpdate(memoryCaptor.capture());
+    assertEquals("有效摘要", memoryCaptor.getValue().getContent());
   }
 
   private Map<String, Object> context(long revision) {

@@ -23,6 +23,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -37,6 +38,8 @@ public class ProductLlmModel {
   @Min(value = 0, message = "thinkingBudget 不能小于 0")
   @Max(value = 8192, message = "thinkingBudget 不能大于 8192")
   private Integer thinkingBudget = 1024;
+  @Pattern(regexp = "none|minimal|low|medium|high|xhigh", message = "reasoningEffort 取值无效")
+  private String reasoningEffort;
   private int providerId;
   @NotBlank(message = "toolsId 不能为空")
   @Size(min = 1, max = 255, message = "toolsId 长度必须在 1 到 255 之间")

@@ -24,6 +24,7 @@ import com.alibaba.fastjson.JSONObject;
 import com.openai.client.OpenAIClient;
 import com.openai.client.okhttp.OpenAIOkHttpClient;
 import com.openai.core.JsonValue;
+import com.openai.models.ReasoningEffort;
 import com.openai.core.http.StreamResponse;
 import com.openai.models.FunctionDefinition;
 import com.openai.models.FunctionParameters;
@@ -85,6 +86,7 @@ public class DeepSeek implements LLM {
   private final String model;
   private final boolean enableThinking;
   private final int thinkingBudget;
+  private final ReasoningEffort reasoningEffort;
   private final double temperature;
   private final double topP;
   private final boolean webSearchEnabled;
@@ -133,6 +135,20 @@ public class DeepSeek implements LLM {
   public DeepSeek(String url, String model, String apiKey, boolean enableThinking,
       int thinkingBudget, double temperature, double topP, boolean webSearchEnabled,
       boolean dashscopeCompatible, Duration requestTimeout) {
+    this(url, model, apiKey, enableThinking, thinkingBudget, temperature, topP, webSearchEnabled,
+        dashscopeCompatible, requestTimeout, null);
+  }
+
+  DeepSeek(String url, String model, String apiKey, boolean enableThinking,
+      int thinkingBudget, double temperature, double topP, boolean webSearchEnabled,
+      Duration requestTimeout, String reasoningEffort) {
+    this(url, model, apiKey, enableThinking, thinkingBudget, temperature, topP, webSearchEnabled,
+        isDashScopeHost(url), requestTimeout, reasoningEffort);
+  }
+
+  private DeepSeek(String url, String model, String apiKey, boolean enableThinking,
+      int thinkingBudget, double temperature, double topP, boolean webSearchEnabled,
+      boolean dashscopeCompatible, Duration requestTimeout, String reasoningEffort) {
     if (requestTimeout == null || requestTimeout.isZero() || requestTimeout.isNegative()) {
       throw new IllegalArgumentException("Model request timeout must be positive");
     }
@@ -140,6 +156,8 @@ public class DeepSeek implements LLM {
     this.model = model;
     this.enableThinking = enableThinking;
     this.thinkingBudget = thinkingBudget;
+    this.reasoningEffort = reasoningEffort == null ? null
+        : enableThinking ? ReasoningEffort.of(reasoningEffort) : ReasoningEffort.NONE;
     this.temperature = temperature;
     this.topP = topP;
     this.webSearchEnabled = webSearchEnabled;
@@ -320,8 +338,9 @@ public class DeepSeek implements LLM {
                           .url(url)
                           .build())
                       .build())))
-              .build()))
-                  .build();
+              .build()),
+          false)
+              .build();
       ChatCompletion completion = client.chat().completions().create(params);
       usageCall.finish(usageOf(completion));
       String response = extractText(completion);
@@ -351,9 +370,7 @@ public class DeepSeek implements LLM {
     ChatCompletionCreateParams.Builder builder =
         applyModelDefaults(ChatCompletionCreateParams.builder()
             .model(model)
-            .temperature(temperature)
-            .topP(topP)
-            .messages(toMessageParams(messages)));
+            .messages(toMessageParams(messages)), true);
     applySearch(builder, search);
     applyStreamUsage(builder, stream);
     return builder.build();
@@ -364,9 +381,8 @@ public class DeepSeek implements LLM {
     ChatCompletionCreateParams.Builder builder = applyModelDefaults(
         ChatCompletionCreateParams.builder()
             .model(model)
-            .temperature(temperature)
-            .topP(topP)
-            .messages(toMessageParams(messages)));
+            .messages(toMessageParams(messages)),
+        true);
     applySearch(builder, search);
     applyStreamUsage(builder, stream);
     if (toolSpecs != null && !toolSpecs.isEmpty()) {
@@ -381,7 +397,13 @@ public class DeepSeek implements LLM {
   }
 
   private ChatCompletionCreateParams.Builder applyModelDefaults(
-      ChatCompletionCreateParams.Builder builder) {
+      ChatCompletionCreateParams.Builder builder, boolean applySamplingDefaults) {
+    if (reasoningEffort != null) {
+      return builder.reasoningEffort(reasoningEffort);
+    }
+    if (applySamplingDefaults) {
+      builder.temperature(temperature).topP(topP);
+    }
     if (enableThinking) {
       if (isOfficialDeepSeekProvider()) {
         builder.putAdditionalBodyProperty("thinking", thinkingMode("enabled"));

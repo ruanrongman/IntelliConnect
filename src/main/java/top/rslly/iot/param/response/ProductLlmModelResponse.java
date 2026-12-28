@@ -33,4 +33,5 @@ public class ProductLlmModelResponse {
   private String toolsId;
   private Boolean thinking = false;
   private Integer thinkingBudget = 1024;
+  private String reasoningEffort;
 }

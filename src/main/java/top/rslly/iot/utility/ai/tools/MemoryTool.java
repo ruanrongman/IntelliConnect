@@ -19,6 +19,7 @@
  */
 package top.rslly.iot.utility.ai.tools;
 
+import com.google.common.util.concurrent.Striped;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,11 +38,13 @@ import top.rslly.iot.utility.ai.llm.LLM;
 import top.rslly.iot.utility.ai.prompts.MemoryToolPrompt;
 
 import java.util.*;
+import java.util.concurrent.locks.Lock;
 
 @Data
 @Component
 @Slf4j
 public class MemoryTool {
+  private final Striped<Lock> summaryWrites = Striped.lazyWeakLock(256);
   @Autowired
   private MemoryToolPrompt memoryToolPrompt;
   @Autowired
@@ -62,19 +65,24 @@ public class MemoryTool {
   public void run(String question, Map<String, Object> globalMessage) {
     Object memoryValue = globalMessage.get(GlobalMessageContext.MEMORY);
     List<ModelMessage> memory = copyMemory(memoryValue);
-    summarize(memory, question, globalMessage);
+    summarize(memory, question, globalMessage, false);
   }
 
   @Async("taskExecutor")
   public void run(List<ModelMessage> conversation, Map<String, Object> globalMessage) {
     summarize(conversation == null ? List.of()
-        : Collections.unmodifiableList(new ArrayList<>(conversation)), null, globalMessage);
+        : Collections.unmodifiableList(new ArrayList<>(conversation)), null, globalMessage, false);
   }
 
-  private void summarize(List<ModelMessage> memory, String question,
+  public AgentMemoryEntity compact(List<ModelMessage> conversation,
       Map<String, Object> globalMessage) {
+    return summarize(conversation, null, globalMessage, true);
+  }
+
+  private AgentMemoryEntity summarize(List<ModelMessage> memory, String question,
+      Map<String, Object> globalMessage, boolean manual) {
     if (memory.isEmpty()) {
-      return;
+      return null;
     }
     int productId = (int) globalMessage.get("productId");
     LLM llm = llmDiyUtility.getDiyLlm(productId, llmName, "memory");
@@ -86,27 +94,53 @@ public class MemoryTool {
         : Optional.ofNullable(agentMemoryEntities.get(0).getContent()).orElse("");
 
     String conversation = formatConversationHistory(memory);
+    if (manual && conversation.isBlank()) {
+      return null;
+    }
     if (question != null && !question.isBlank()) {
       conversation += "\nlatest user input: " + question.trim();
     }
     List<ModelMessage> messages = new ArrayList<>();
-    messages.add(new ModelMessage(ModelMessageRole.SYSTEM.value(),
-        memoryToolPrompt.getMemoryToolPrompt(currentMemory)));
+    String prompt = memoryToolPrompt.getMemoryToolPrompt(currentMemory);
+    if (manual) {
+      prompt += "\nFor the output format, wrap the summary in a JSON object with a single"
+          + " string field named summary. Return only that JSON object.";
+    }
+    messages.add(new ModelMessage(ModelMessageRole.SYSTEM.value(), prompt));
     messages.add(new ModelMessage(ModelMessageRole.USER.value(),
         conversation.isBlank() ? "No useful conversation to compact." : conversation));
 
-    String answer = llm.commonChat(conversation, messages, false);
+    String answer;
+    if (manual) {
+      var response = llm.jsonChat(conversation, messages, false);
+      answer = response != null && response.get("summary")instanceof String summary
+          ? summary.trim()
+          : null;
+    } else {
+      answer = llm.commonChat(conversation, messages, false);
+    }
     if (answer == null || answer.isBlank()) {
-      return;
+      return null;
     }
     if (answer.length() > 1000) {
       answer = answer.substring(0, 1000);
     }
-    if (!memoryRevisionMatches(memoryChatId, globalMessage)) {
-      log.info("skip stale memory summary, chatId={}", memoryChatId);
-      return;
+    Lock write = summaryWrites.get(memoryChatId);
+    write.lock();
+    try {
+      if (!memoryRevisionMatches(memoryChatId, globalMessage)) {
+        log.info("skip stale memory summary, chatId={}", memoryChatId);
+        return null;
+      }
+      if (manual) {
+        String revisionKey = GlobalMessageContext.memoryRevisionKey(memoryChatId);
+        redisUtil.incr(revisionKey, 1);
+        redisUtil.expire(revisionKey, 48 * 3600);
+      }
+      return agentMemoryService.insertAndUpdate(new AgentMemory(memoryChatId, answer));
+    } finally {
+      write.unlock();
     }
-    agentMemoryService.insertAndUpdate(new AgentMemory(memoryChatId, answer));
   }
 
   private boolean memoryRevisionMatches(String chatId, Map<String, Object> globalMessage) {

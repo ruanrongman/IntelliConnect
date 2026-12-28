@@ -23,6 +23,7 @@ package top.rslly.iot.utility.ai.chain;
 import com.zhipu.oapi.service.v4.model.ChatMessageRole;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
+import com.google.common.util.concurrent.Striped;
 import jakarta.websocket.Session;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -64,6 +65,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReadWriteLock;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 
@@ -71,6 +74,8 @@ import java.util.function.LongConsumer;
 @Slf4j
 public class Router {
   private static final String YOUTH_PROTECTION_CONFIG_KEY = "youth-protection.enabled";
+  private static final long MEMORY_TTL_SECONDS = 48 * 3600L;
+  private final Striped<ReadWriteLock> conversationLocks = Striped.lazyWeakReadWriteLock(65536);
 
   @Autowired
   private ClassifierTool classifierTool;
@@ -138,6 +143,59 @@ public class Router {
     COMPOSING
   }
 
+  public enum CompactionStatus {
+    COMPACTED,
+    NO_OLDER_TURNS,
+    BUSY,
+    FAILED
+  }
+
+  public record CompactionResult(CompactionStatus status, int memoryId, String summary,
+      long contextTokens, long contextWindowTokens) {
+    public CompactionResult(CompactionStatus status) {
+      this(status, 0, null, 0, 0);
+    }
+  }
+
+  public CompactionResult compactConversation(int productId, String chatId) {
+    Lock write = conversationLocks.get(chatId).writeLock();
+    if (!write.tryLock()) {
+      return new CompactionResult(CompactionStatus.BUSY);
+    }
+    try {
+      long revision = currentMemoryRevision(chatId);
+      ConversationMemoryPolicy policy = conversationMemoryPolicy.resolveForProduct(productId);
+      List<ModelMessage> memory = loadConversationMemory(chatId, policy);
+      List<ModelMessage> prefix = policy.olderTurns(memory);
+      if (prefix.isEmpty()) {
+        return new CompactionResult(CompactionStatus.NO_OLDER_TURNS);
+      }
+
+      Map<String, Object> context = new HashMap<>();
+      GlobalMessageContext.putChatIds(context, chatId, chatId);
+      context.put(GlobalMessageContext.PRODUCT_ID, productId);
+      context.put(GlobalMessageContext.MEMORY_REVISION, revision);
+      var savedMemory =
+          memoryTool.compact(ConversationHistoryCodec.visibleMessages(prefix), context);
+      if (savedMemory == null || currentMemoryRevision(chatId) != revision + 1) {
+        return new CompactionResult(CompactionStatus.FAILED);
+      }
+      policy.retainRecentTurns(memory);
+      if (!redisUtil.set("memory" + chatId, memory, MEMORY_TTL_SECONDS)) {
+        return new CompactionResult(CompactionStatus.FAILED);
+      }
+      long contextTokens = policy.estimateTokens(memory)
+          + policy.estimateTextTokens(savedMemory.getContent());
+      return new CompactionResult(CompactionStatus.COMPACTED, savedMemory.getId(),
+          savedMemory.getContent(), contextTokens, policy.contextWindowTokens());
+    } catch (RuntimeException e) {
+      log.warn("manual conversation compaction failed, chatId={}", chatId, e);
+      return new CompactionResult(CompactionStatus.FAILED);
+    } finally {
+      write.unlock();
+    }
+  }
+
   // chatId in WeChat module need to use openid
   public String response(String content, String chatId, int productId, String... dataArgs) {
     return response(content, content, chatId, productId, dataArgs);
@@ -181,12 +239,15 @@ public class Router {
         ? dataArgs[0] + conversationChatId
         : conversationChatId;
     LlmUsageAccumulator turnUsage = new LlmUsageAccumulator();
+    Lock read = conversationLocks.get(usageChatId).readLock();
+    read.lock();
     // Every channel owns a turn accumulator here; an outer SSE accumulator still receives calls.
     try (LlmUsageContext.Scope ignored =
         LlmUsageContext.open(productId, usageChatId, turnUsage)) {
       return respondWithUsageScope(content, historyContent, streamChatId, conversationChatId,
           productId, reasoningQueue, progress, speechText, dataArgs);
     } finally {
+      read.unlock();
       // Persist before returning, including calls spent before a failed/disconnected reply.
       // Background work finishing after this snapshot remains diagnostic logging only.
       if (!turnUsage.isEmpty()) {
@@ -455,7 +516,7 @@ public class Router {
       }
     }
     try {
-      redisUtil.set("memory" + conversationChatId, memory, 48 * 3600);
+      redisUtil.set("memory" + conversationChatId, memory, MEMORY_TTL_SECONDS);
     } catch (Exception e) {
       log.warn("save conversation memory failed, chatId={}", conversationChatId, e);
     }

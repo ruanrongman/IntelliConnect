@@ -21,6 +21,8 @@ package top.rslly.iot.utility.ai.llm;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -40,6 +42,8 @@ import top.rslly.iot.utility.ai.ModelMessage;
 
 @Timeout(15)
 class DeepSeekTimeoutTest {
+  private final ObjectMapper objectMapper = new ObjectMapper();
+  private final AtomicReference<JsonNode> requestBody = new AtomicReference<>();
   private HttpServer server;
   private ExecutorService serverExecutor;
   private String baseUrl;
@@ -52,7 +56,21 @@ class DeepSeekTimeoutTest {
     server.setExecutor(serverExecutor);
     server.createContext("/", exchange -> {
       timeoutHeader.set(exchange.getRequestHeaders().getFirst("X-Stainless-Timeout"));
-      exchange.getRequestBody().readAllBytes();
+      JsonNode body = objectMapper.readTree(exchange.getRequestBody().readAllBytes());
+      requestBody.set(body);
+      if (!body.path("stream").asBoolean()) {
+        byte[] response = """
+            {"id":"test","created":0,"model":"test-model","object":"chat.completion",
+             "choices":[{"index":0,"finish_reason":"stop",
+             "message":{"role":"assistant","content":"finished"}}]}
+            """.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(200, response.length);
+        try (var output = exchange.getResponseBody()) {
+          output.write(response);
+        }
+        return;
+      }
       exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
       exchange.sendResponseHeaders(200, 0);
       try (var output = exchange.getResponseBody()) {
@@ -125,6 +143,23 @@ class DeepSeekTimeoutTest {
   }
 
   @Test
+  void sendsStandardReasoningEffortForTextStreamingAndImageRequests() throws Exception {
+    LLM enabled = LLMFactory.getLLM("test-model", baseUrl, "test-key", true, 128, false, "high");
+    assertEquals("finished",
+        enabled.commonChat("hello", List.of(new ModelMessage("user", "hello")), false));
+    assertReasoningRequest("high");
+    assertEquals("finished", stream(enabled, new AtomicReference<>()).get(10, TimeUnit.SECONDS));
+    assertTrue(requestBody.get().path("stream").asBoolean());
+    assertReasoningRequest("high");
+
+    LLM disabled = LLMFactory.getLLM("test-model", baseUrl, "test-key", false, 128, false, "high");
+    assertEquals("finished", disabled.imageToWord("hello", "https://example.com/image.png"));
+    assertEquals("image_url",
+        requestBody.get().at("/messages/0/content/1/type").asText());
+    assertReasoningRequest("none");
+  }
+
+  @Test
   void invalidTimeoutIsRejected() {
     LLMFactory factory = new LLMFactory();
     assertThrows(IllegalArgumentException.class, () -> factory.setRequestTimeoutSeconds(0));
@@ -132,6 +167,15 @@ class DeepSeekTimeoutTest {
     assertThrows(IllegalArgumentException.class,
         () -> new DeepSeek(baseUrl, "test-model", "test-key", true, 128, 0.6, 0.85,
             false, Duration.ZERO));
+  }
+
+  private void assertReasoningRequest(String effort) {
+    JsonNode body = requestBody.get();
+    assertEquals(effort, body.path("reasoning_effort").asText());
+    for (String key : List.of("thinking", "enable_thinking", "thinking_budget", "temperature",
+        "top_p")) {
+      assertFalse(body.has(key), key);
+    }
   }
 
   private CompletableFuture<String> stream(LLM model, AtomicReference<String> reasoning) {

@@ -113,11 +113,19 @@ public class ConversationMemoryPolicy {
   }
 
   public List<ModelMessage> compactionPrefix(List<ModelMessage> messages, long inputTokens) {
-    if (!shouldSummarize(messages, inputTokens)) {
+    if (inputTokens <= summaryThresholdTokens()) {
+      return List.of();
+    }
+    return olderTurns(messages);
+  }
+
+  public List<ModelMessage> olderTurns(List<ModelMessage> messages) {
+    if (messages == null || messages.isEmpty()) {
       return List.of();
     }
     int prefixSize = recentTurnsStart(messages);
-    return Collections.unmodifiableList(new ArrayList<>(messages.subList(0, prefixSize)));
+    return prefixSize == 0 ? List.of()
+        : Collections.unmodifiableList(new ArrayList<>(messages.subList(0, prefixSize)));
   }
 
   public void retainRecentTurns(List<ModelMessage> messages) {

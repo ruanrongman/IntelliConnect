@@ -188,6 +188,11 @@ const columns = [
     key: 'thinkingBudgetDisplay',
   },
   {
+    title: '推理强度',
+    dataIndex: 'reasoningEffortDisplay',
+    key: 'reasoningEffortDisplay',
+  },
+  {
     title: 'Action',
     key: 'action',
     slots: { customRender: 'action' },
@@ -270,8 +275,12 @@ const mapDataSource = (data) => {
     productName: productNameMap.value[item.productId] || `产品ID: ${item.productId}`,
     thinking: item.thinking === true,
     thinkingBudget: normalizeThinkingBudget(item.thinkingBudget),
+    reasoningEffort: item.reasoningEffort ?? null,
     thinkingStatus: item.thinking === true ? '开启' : '关闭',
-    thinkingBudgetDisplay: item.thinking === true ? normalizeThinkingBudget(item.thinkingBudget) : '-',
+    thinkingBudgetDisplay: item.thinking === true && item.reasoningEffort == null
+      ? normalizeThinkingBudget(item.thinkingBudget)
+      : '-',
+    reasoningEffortDisplay: item.reasoningEffort ?? '-',
     providerName: item.providerName || `服务商ID: ${item.providerId}`
   }));
 };

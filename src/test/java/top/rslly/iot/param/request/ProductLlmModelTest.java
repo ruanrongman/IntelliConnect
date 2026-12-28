@@ -23,6 +23,9 @@ import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ProductLlmModelTest {
   private final Validator validator =
@@ -69,6 +72,26 @@ class ProductLlmModelTest {
     param.setProviderId(1);
     param.setToolsId("5");
     return param;
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"none", "minimal", "low", "medium", "high", "xhigh"})
+  void acceptsSupportedReasoningEffort(String reasoningEffort) {
+    ProductLlmModel param = validParam();
+    param.setReasoningEffort(reasoningEffort);
+
+    Assertions.assertTrue(validator.validate(param).isEmpty());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "HIGH", "max"})
+  void rejectsUnsupportedReasoningEffort(String reasoningEffort) {
+    ProductLlmModel param = validParam();
+    param.setReasoningEffort(reasoningEffort);
+
+    Assertions.assertTrue(validator.validate(param).stream()
+        .anyMatch(violation -> "reasoningEffort".equals(violation.getPropertyPath().toString())));
   }
 
   private boolean hasThinkingBudgetViolation(ProductLlmModel param) {

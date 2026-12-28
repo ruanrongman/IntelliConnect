@@ -155,3 +155,19 @@ test('delivers turn usage before completion and ignores malformed usage', async 
   assert.deepEqual(usages, [{ calls: 2, promptTokens: 3000, cachedTokens: 2048 }])
   assert.deepEqual(completions, ['done'])
 })
+
+test('delivers the saved compaction snapshot separately from model text and token usage', async () => {
+  const events = []
+  const snapshot = { memoryId: 12, summary: '新摘要', contextTokens: 600, contextWindowTokens: 300000 }
+  await readAiEventStream(stream(
+    'event:compaction\ndata:[]\n\n'
+    + `event:compaction\ndata:${JSON.stringify(snapshot)}\n\n`
+    + 'event:complete\ndata:完成\n\n', 1
+  ), {
+    onMessage: () => assert.fail('unexpected chat message'),
+    onUsage: () => assert.fail('unexpected turn usage'),
+    onCompaction: (value) => events.push(value),
+    onComplete: (value) => events.push(value),
+  })
+  assert.deepEqual(events, [snapshot, '完成'])
+})

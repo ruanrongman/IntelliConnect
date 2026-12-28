@@ -94,6 +94,15 @@
           <a-switch v-model:checked="formState.thinking" />
         </a-form-item>
 
+        <a-form-item label="推理强度" name="reasoningEffort">
+          <a-select
+            v-model:value="formState.reasoningEffort"
+            :options="reasoningEffortOptions"
+            placeholder="留空时使用服务商的思考参数"
+            allowClear
+          />
+        </a-form-item>
+
         <a-form-item
           label="思考预算"
           name="thinkingBudget"
@@ -105,14 +114,14 @@
               :min="0"
               :max="8192"
               :step="1"
-              :disabled="!formState.thinking"
+              :disabled="!formState.thinking || !!formState.reasoningEffort"
             />
             <a-input-number
               v-model:value="formState.thinkingBudget"
               :min="0"
               :max="8192"
               :step="1"
-              :disabled="!formState.thinking"
+              :disabled="!formState.thinking || !!formState.reasoningEffort"
             />
           </div>
         </a-form-item>
@@ -158,6 +167,9 @@ const toolsOptions = ref([
   { value: 'image', label: '图像视觉检查工具' },
 ]);
 
+const reasoningEffortOptions = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh']
+  .map(value => ({ label: value, value }));
+
 const formState = reactive({
   id: null,
   productId: null,
@@ -165,7 +177,8 @@ const formState = reactive({
   modelName: "",
   toolsId: "",
   thinking: false,
-  thinkingBudget: 1024
+  thinkingBudget: 1024,
+  reasoningEffort: undefined
 });
 
 const resetForm = () => {
@@ -176,6 +189,7 @@ const resetForm = () => {
   formState.toolsId = "";
   formState.thinking = false;
   formState.thinkingBudget = 1024;
+  formState.reasoningEffort = undefined;
   modelOptions.value = [];
   showModelSuggestions.value = false;
   isEditing.value = false;
@@ -347,7 +361,8 @@ const showEditModal = (record) => {
   Object.assign(formState, {
     ...record,
     thinking: record?.thinking === true,
-    thinkingBudget: normalizeThinkingBudget(record?.thinkingBudget)
+    thinkingBudget: normalizeThinkingBudget(record?.thinkingBudget),
+    reasoningEffort: record?.reasoningEffort ?? undefined
   });
   isEditing.value = true;
   fetchProducts(); // 确保下拉框数据加载
@@ -365,7 +380,10 @@ defineExpose({
 const emit = defineEmits(['submitSuccess']);
 
 const handleSubmit = () => {
-  postProductLlmModel(toRaw(formState))
+  postProductLlmModel({
+    ...toRaw(formState),
+    reasoningEffort: formState.reasoningEffort ?? null
+  })
     .then((res) => {
       const { data, errorCode } = res.data;
       if (errorCode !== 200) {

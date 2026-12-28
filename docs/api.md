@@ -2682,7 +2682,8 @@ Authorization: Bearer {token}
       "providerId": 1,
       "toolsId": "1",
       "thinking": false,
-      "thinkingBudget": 1024
+      "thinkingBudget": 1024,
+      "reasoningEffort": null
     }
   ]
 }
@@ -2702,13 +2703,15 @@ POST /productLlmModel
   "providerId": 1,
   "toolsId": "1",
   "thinking": false,
-  "thinkingBudget": 1024
+  "thinkingBudget": 1024,
+  "reasoningEffort": "high"
 }
 ```
 
-`thinking` 仅在值为 `true` 时开启思考，`false` 会向模型显式发送关闭配置；缺少该字段时默认为 `false`。
-`thinkingBudget` 取值范围为 `0` 到 `8192`，缺少时默认为 `1024`。预算为 `0` 是有效配置，
-是否开启思考仅由 `thinking` 决定。查询接口返回相同的 `thinking` 和 `thinkingBudget` 字段。
+- `thinking` 缺省为 `false`。配置了 `reasoningEffort` 时，`thinking` 为 `false` 会向模型发送 `reasoning_effort: "none"`，为 `true` 则发送已保存的档位。切换开关会保留档位。
+- `reasoningEffort` 可选 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`。按供应商和具体模型选择其支持的取值。保存时省略字段或传 `null` 会清空档位，模型请求恢复使用服务商原有的思考参数。
+- `thinkingBudget` 取值范围为 `0` 到 `8192`，缺省为 `1024`。预算为 `0` 是有效配置。预算用于支持该参数且未配置 `reasoningEffort` 的模型。
+- 列表、按产品查询和分页查询均返回 `thinking`、`thinkingBudget` 和 `reasoningEffort`。
 
 **请求头:**
 ```

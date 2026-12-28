@@ -228,7 +228,8 @@ public class ProductLlmModelServiceImpl implements ProductLlmModelService {
         productLlmModelEntity.getProviderId(),
         productLlmModelEntity.getToolsId(),
         productLlmModelEntity.getThinking(),
-        productLlmModelEntity.getThinkingBudget()));
+        productLlmModelEntity.getThinkingBudget(),
+        productLlmModelEntity.getReasoningEffort()));
   }
 
   private String getProviderDisplayName(LlmProviderInformationEntity provider) {
@@ -271,6 +272,7 @@ public class ProductLlmModelServiceImpl implements ProductLlmModelService {
     productLlmModelEntity.setModelName(productLlmModel.getModelName());
     productLlmModelEntity.setThinking(productLlmModel.isThinking());
     productLlmModelEntity.setThinkingBudget(productLlmModel.getThinkingBudget());
+    productLlmModelEntity.setReasoningEffort(productLlmModel.getReasoningEffort());
     productLlmModelEntity.setProductId(productLlmModel.getProductId());
     productLlmModelEntity.setProviderId(productLlmModel.getProviderId());
     productLlmModelEntity.setToolsId(productLlmModel.getToolsId());

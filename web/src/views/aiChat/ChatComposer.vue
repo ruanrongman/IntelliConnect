@@ -1,5 +1,16 @@
 <template>
-  <form class="composer" @submit.prevent="$emit('submit')">
+  <form class="composer" @submit.prevent="submitInput">
+    <div v-if="compacting" class="composer-command" role="status">
+      <LoadingOutlined spin />
+      正在压缩此会话的上下文…
+    </div>
+    <button v-else-if="showCompactCommand" type="button" class="composer-command"
+      @mousedown.prevent @click="$emit('compact')">
+      <CompressOutlined />
+      <strong>压缩</strong>
+      <span>压缩此会话的上下文<span v-if="usageView?.context">（{{ usageView.context.label }}）</span></span>
+      <kbd>↵</kbd>
+    </button>
     <div v-if="selectedFiles.length" class="selected-file-preview">
       <div v-for="file in selectedFiles" :key="file.uid || file.name" class="selected-file-chip">
         <FileTextOutlined />
@@ -9,7 +20,7 @@
           shape="circle"
           size="small"
           html-type="button"
-          :disabled="streaming"
+          :disabled="inputDisabled"
           @click="$emit('remove-file', file)"
         >
           <template #icon><CloseOutlined /></template>
@@ -20,24 +31,25 @@
       <a-textarea
         :value="modelValue"
         :auto-size="{ minRows: 1, maxRows: 5 }"
-        :disabled="streaming"
-        placeholder="输入消息"
-        @update:value="$emit('update:modelValue', $event)"
+        :disabled="inputDisabled"
+        :placeholder="workspaceEnabled ? '输入消息，或输入 / 查看指令（如压缩上下文）' : '输入消息'"
+        @update:value="updateInput"
         @compositionstart="handleCompositionStart"
         @compositionend="handleCompositionEnd"
         @keydown.enter.exact="handleEnter"
+        @keydown.esc="dismissCommand"
         @paste="$emit('paste', $event)"
       />
     </div>
     <div class="composer-tools">
       <a-tooltip title="上传文件">
-        <a-button class="attach-button" type="text" html-type="button" :disabled="streaming"
+        <a-button class="attach-button" type="text" html-type="button" :disabled="inputDisabled"
           aria-label="上传聊天附件" @click="openFilePicker">
           <template #icon><PaperClipOutlined /></template>
           附件
         </a-button>
       </a-tooltip>
-      <input ref="fileInput" type="file" multiple hidden :disabled="streaming"
+      <input ref="fileInput" type="file" multiple hidden :disabled="inputDisabled"
         :accept="acceptedFileExtensions.join(',')" @change="handleFileChange"
         @cancel="restoreFullscreen" />
       <a-tooltip title="管理当前会话的文件与智能体产物">
@@ -53,6 +65,7 @@
       type="primary"
       html-type="submit"
       :disabled="!canSend"
+      :loading="compacting"
     >
       <template #icon><SendOutlined /></template>
       发送
@@ -76,7 +89,7 @@
                 <span>{{ row.value }}</span>
               </div>
               <div v-if="usageView.context" class="usage-card-row">
-                <span>上下文占用</span>
+                <span>{{ usageView.context.estimated ? '压缩后上下文估算' : '上次请求上下文占用' }}</span>
                 <span>{{ usageView.context.label }} · {{ usageView.context.detail }}</span>
               </div>
             </div>
@@ -101,6 +114,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import { CompressOutlined, LoadingOutlined } from '@ant-design/icons-vue'
 // Popover is not in the global antd registration (plugins/antd.js), so register it locally.
 import { Popover as APopover } from 'ant-design-vue'
 import { useFilePicker } from '@/hooks/useFilePicker'
@@ -113,6 +127,10 @@ const props = defineProps({
     type: Object,
     default: null,
   },
+  contextEstimate: {
+    type: Object,
+    default: null,
+  },
   modelValue: {
     type: String,
     default: '',
@@ -122,6 +140,10 @@ const props = defineProps({
     default: () => [],
   },
   streaming: {
+    type: Boolean,
+    default: false,
+  },
+  compacting: {
     type: Boolean,
     default: false,
   },
@@ -139,11 +161,34 @@ const props = defineProps({
   },
 })
 
-const emit = defineEmits(['update:modelValue', 'submit', 'stop', 'select-file', 'paste', 'remove-file', 'open-workspace'])
+const emit = defineEmits(['update:modelValue', 'submit', 'compact', 'stop', 'select-file', 'paste', 'remove-file', 'open-workspace'])
 const { fileInput, openFilePicker, restoreFullscreen } = useFilePicker()
-const usageView = computed(() => usageStatus(props.usage))
+const usageView = computed(() => usageStatus(props.usage, props.contextEstimate))
 const usageOpen = ref(false)
+const dismissedCommand = ref('')
+const inputDisabled = computed(() => props.streaming || props.compacting)
+const showCompactCommand = computed(() => {
+  const text = props.modelValue.trim().toLowerCase()
+  return props.workspaceEnabled && !inputDisabled.value && text.startsWith('/')
+    && text !== dismissedCommand.value && ['/压缩', '/compact'].some((command) => command.startsWith(text))
+})
 let isComposing = false
+
+function updateInput(value) {
+  dismissedCommand.value = ''
+  emit('update:modelValue', value)
+}
+
+function dismissCommand(event) {
+  if (showCompactCommand.value) {
+    event.stopPropagation()
+    dismissedCommand.value = props.modelValue.trim().toLowerCase()
+  }
+}
+
+function submitInput() {
+  emit(showCompactCommand.value ? 'compact' : 'submit')
+}
 
 function handleCompositionStart() {
   isComposing = true
@@ -158,7 +203,7 @@ function handleEnter(event) {
     return
   }
   event.preventDefault()
-  emit('submit')
+  submitInput()
 }
 
 function handleFileChange(event) {
@@ -178,6 +223,40 @@ function handleFileChange(event) {
   border-top: 1px solid #dde3e1;
   background: #fff;
   padding: 16px 22px;
+}
+
+.composer-command {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid #d8e2df;
+  border-radius: 8px;
+  background: #f1f5f4;
+  color: #34423e;
+  text-align: left;
+  font-size: 13px;
+
+  span {
+    color: #66736f;
+  }
+
+  kbd {
+    margin-left: auto;
+    color: #66736f;
+  }
+}
+
+button.composer-command {
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    border-color: #1f7a5c;
+    background: #e9f2ef;
+  }
 }
 
 .selected-file-preview {
