@@ -35,7 +35,7 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.access.intercept.AuthorizationFilter;
+import org.springframework.security.web.access.ExceptionTranslationFilter;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.servlet.HandlerMapping;
 import top.rslly.iot.services.open.*;
@@ -53,10 +53,36 @@ public class OpenApiSecurityConfig {
         && req.getHeader("Authorization") != null
         && req.getHeader("Authorization").matches("(Bearer )?ic_dt_.*"))
         .csrf(AbstractHttpConfigurer::disable)
+        .requestCache(AbstractHttpConfigurer::disable)
         .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-        .authorizeHttpRequests(a -> a.anyRequest().access(
-            (auth, ctx) -> new org.springframework.security.authorization.AuthorizationDecision(
-                tokens.resolve(ctx.getRequest().getHeader("Authorization")).isPresent())))
+        .authorizeHttpRequests(a -> a.anyRequest().authenticated())
+        .addFilterBefore(new OncePerRequestFilter() {
+          @Override
+          protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res,
+              FilterChain chain) throws ServletException, IOException {
+            res.setHeader("Cache-Control", "no-store");
+            top.rslly.iot.models.OtaXiaozhiEntity device;
+            try {
+              device = tokens.resolve(req.getHeader("Authorization")).orElse(null);
+            } catch (DataAccessException e) {
+              reject(res, 503);
+              return;
+            }
+            if (device == null) {
+              reject(res, 401);
+              return;
+            }
+            var context = SecurityContextHolder.createEmptyContext();
+            context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
+                device.getDeviceId(), null, java.util.List.of()));
+            SecurityContextHolder.setContext(context);
+            try {
+              chain.doFilter(req, res);
+            } finally {
+              SecurityContextHolder.clearContext();
+            }
+          }
+        }, ExceptionTranslationFilter.class)
         .build();
   }
 
@@ -80,6 +106,15 @@ public class OpenApiSecurityConfig {
             res.setHeader("Cache-Control", "no-store");
             if ("POST".equals(req.getMethod())
                 && (req.getContextPath() + "/open/v1/activate").equals(req.getRequestURI())) {
+              try {
+                if (!quota.takeActivation(req.getRemoteAddr())) {
+                  reject(res, 429);
+                  return;
+                }
+              } catch (DataAccessException e) {
+                reject(res, 503);
+                return;
+              }
               chain.doFilter(req, res);
               return;
             }
@@ -119,7 +154,7 @@ public class OpenApiSecurityConfig {
               }
             }
           }
-        }, AuthorizationFilter.class).build();
+        }, ExceptionTranslationFilter.class).build();
   }
 
   private static void reject(HttpServletResponse res, int status) throws IOException {

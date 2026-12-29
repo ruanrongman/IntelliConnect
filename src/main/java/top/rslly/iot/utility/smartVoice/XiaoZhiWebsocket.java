@@ -1023,9 +1023,17 @@ public class XiaoZhiWebsocket {
 
   @org.springframework.transaction.event.TransactionalEventListener
   public void onDeviceUnbound(OtaXiaozhiServiceImpl.DeviceUnbound event) {
-    Session session = clients.get("chatProduct" + event.productId() + event.deviceId());
-    if (session != null && event.deviceId().equals(getDeviceId(session))) {
+    String targetKey = "chatProduct" + event.productId() + event.deviceId();
+    Session session = clients.get(targetKey);
+    if (session != null && event.deviceId().equalsIgnoreCase(getDeviceId(session))) {
       closeSession(session, "Device unbound");
+      return;
+    }
+    for (var entry : clients.entrySet()) {
+      if (entry.getKey().equalsIgnoreCase(targetKey)
+          && event.deviceId().equalsIgnoreCase(getDeviceId(entry.getValue()))) {
+        closeSession(entry.getValue(), "Device unbound");
+      }
     }
   }
 

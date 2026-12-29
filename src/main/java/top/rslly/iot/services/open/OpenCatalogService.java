@@ -21,8 +21,10 @@ package top.rslly.iot.services.open;
 
 import java.util.*;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,6 +41,7 @@ import top.rslly.iot.utility.ai.voice.VoiceTimbre;
 import top.rslly.iot.utility.result.*;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class OpenCatalogService {
   private final OpenAccessService access;
@@ -105,7 +108,11 @@ public class OpenCatalogService {
     product.setProductName(name.strip());
     product.setRegister(1);
     product.setKeyvalue(OpenCredentials.generate("").substring(0, 32));
-    product = products.save(product);
+    try {
+      product = products.saveAndFlush(product);
+    } catch (DataIntegrityViolationException e) {
+      throw new ResponseStatusException(CONFLICT, "产品名称已存在");
+    }
     access.grantNewProduct(application, product.getId());
     return ProductView.of(product);
   }
@@ -179,11 +186,35 @@ public class OpenCatalogService {
   private record Model(int provider, String name) {}
 
   private List<Model> catalog() {
-    return Arrays.stream(allowedModels.split(",")).map(String::strip).filter(s -> !s.isEmpty())
-        .map(s -> {
-          String[] pair = s.split(":", 2);
-          return new Model(Integer.parseInt(pair[0]), pair[1]);
-        }).toList();
+    if (allowedModels == null || allowedModels.isBlank())
+      return List.of();
+    List<Model> result = new ArrayList<>();
+    for (String entry : allowedModels.split(",")) {
+      String trimmed = entry.strip();
+      if (trimmed.isEmpty())
+        continue;
+      String[] pair = trimmed.split(":", 2);
+      if (pair.length < 2) {
+        log.warn("Ignoring malformed open-api.models entry: {}", trimmed);
+        continue;
+      }
+      String modelName = pair[1].strip();
+      if (modelName.isEmpty()) {
+        log.warn("Ignoring open-api.models entry with empty model name: {}", trimmed);
+        continue;
+      }
+      try {
+        int providerId = Integer.parseInt(pair[0].strip());
+        if (providerId <= 0) {
+          log.warn("Ignoring open-api.models entry with non-positive provider id: {}", trimmed);
+          continue;
+        }
+        result.add(new Model(providerId, modelName));
+      } catch (NumberFormatException e) {
+        log.warn("Ignoring open-api.models entry with invalid provider id: {}", trimmed);
+      }
+    }
+    return result;
   }
 
   public List<String> models() {

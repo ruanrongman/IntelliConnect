@@ -31,6 +31,8 @@ import org.springframework.data.domain.Pageable;
 public interface ApiApplicationRepository extends JpaRepository<ApiApplicationEntity, Integer> {
   Page<ApiApplicationEntity> findAllByOwnerUserId(int ownerUserId, Pageable pageable);
 
+  long countByOwnerUserId(int ownerUserId);
+
   Page<ApiApplicationEntity> findAllByOwnerUserIdOrOwnerUserIdIsNull(int ownerUserId,
       Pageable pageable);
 

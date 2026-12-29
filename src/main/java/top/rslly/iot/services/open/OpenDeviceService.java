@@ -22,6 +22,7 @@ package top.rslly.iot.services.open;
 import java.time.Instant;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -84,10 +85,15 @@ public class OpenDeviceService {
   }
 
   private Device save(int app, int product, String name, DeviceTokenService.Pairing pair) {
-    var result = ota.bindApplication(app, product, name, pair);
-    if (!result.getSuccess())
+    try {
+      var result = ota.bindApplication(app, product, name, pair);
+      if (!result.getSuccess())
+        throw new ResponseStatusException(CONFLICT, "设备已绑定");
+      devices.flush();
+      return Device.of((OtaXiaozhiEntity) result.getData());
+    } catch (DataIntegrityViolationException e) {
       throw new ResponseStatusException(CONFLICT, "设备已绑定");
-    return Device.of((OtaXiaozhiEntity) result.getData());
+    }
   }
 
   public JsonResult<?> unbind(int app, int id) {
@@ -104,9 +110,10 @@ public class OpenDeviceService {
 
   @Transactional
   public Map<String, Object> activate(Activation request) {
+    String deviceId = request.deviceId().strip();
     var ticket = tickets.findLockedByDigest(OpenCredentials.digest(request.ticket()))
         .filter(t -> t.getUsedAt() == null && t.getExpiresAt().isAfter(Instant.now())
-            && t.getDeviceId().equals(request.deviceId()))
+            && t.getDeviceId().equals(deviceId))
         .orElseThrow(() -> new ResponseStatusException(UNAUTHORIZED));
     ticket.setUsedAt(Instant.now());
     var app = applications.createHardwareApplication(
@@ -120,7 +127,7 @@ public class OpenDeviceService {
     role.setVoice(VoiceTimbre.CosyVoiceV3FlashLongXiaoChun.getTimbre());
     var agent = catalog.createAgent(app.getId(), role);
     var device = save(app.getId(), agent.productId(), role.getAssistantName(),
-        new DeviceTokenService.Pairing(request.deviceId(),
+        new DeviceTokenService.Pairing(deviceId,
             OpenCredentials.digest(request.clientId())));
     var issued =
         applications.issueHardwareKey(app, new Key("设备配置", Set.of("product:read", "agent:read",

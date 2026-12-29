@@ -560,4 +560,30 @@ class XiaoZhiWebsocketMessageTest {
       XiaoZhiWebsocket.closeSendContext(chatId);
     }
   }
+
+  @Test
+  void onDeviceUnboundClosesMatchingSessionCaseInsensitivelyWithoutAffectingOtherProducts()
+      throws Exception {
+    Session targetSession = mock(Session.class);
+    Session otherProductSession = mock(Session.class);
+    when(targetSession.isOpen()).thenReturn(true);
+    when(targetSession.getUserProperties()).thenReturn(Map.of("Device-Id", "aa:bb:cc:dd:ee:ff"));
+    when(otherProductSession.isOpen()).thenReturn(true);
+    when(otherProductSession.getUserProperties())
+        .thenReturn(Map.of("Device-Id", "aa:bb:cc:dd:ee:ff"));
+
+    String targetKey = "chatProduct1aa:bb:cc:dd:ee:ff";
+    String otherKey = "chatProduct10aa:bb:cc:dd:ee:ff";
+    XiaoZhiWebsocket.clients.put(targetKey, targetSession);
+    XiaoZhiWebsocket.clients.put(otherKey, otherProductSession);
+    try {
+      new XiaoZhiWebsocket()
+          .onDeviceUnbound(new OtaXiaozhiServiceImpl.DeviceUnbound(1, "AA:BB:CC:DD:EE:FF"));
+      verify(targetSession).close(any());
+      verify(otherProductSession, never()).close(any());
+    } finally {
+      XiaoZhiWebsocket.clients.remove(targetKey);
+      XiaoZhiWebsocket.clients.remove(otherKey);
+    }
+  }
 }

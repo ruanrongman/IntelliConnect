@@ -30,4 +30,6 @@ public interface ApiKeyRepository extends JpaRepository<ApiKeyEntity, Integer> {
   Optional<ApiKeyEntity> findByDigest(String digest);
 
   List<ApiKeyEntity> findAllByApplicationIdOrderByIdDesc(int applicationId);
+
+  long countByApplicationIdAndRevokedFalse(int applicationId);
 }

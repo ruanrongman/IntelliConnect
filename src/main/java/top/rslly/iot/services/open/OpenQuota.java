@@ -40,11 +40,28 @@ public class OpenQuota {
       return 1
       """, Long.class);
 
+  public static final int ACTIVATION_LIMIT_PER_MINUTE = 20;
+
+  private static final DefaultRedisScript<Long> TAKE_SINGLE = new DefaultRedisScript<>("""
+      if tonumber(redis.call('get',KEYS[1]) or '0') >= tonumber(ARGV[1]) then return 0 end
+      if redis.call('incr',KEYS[1]) == 1 then redis.call('expire',KEYS[1],65) end
+      return 1
+      """, Long.class);
+
   public boolean take(OpenIdentity actor) {
     long now = Instant.now().getEpochSecond();
     String minute = prefix(actor) + "key:" + actor.keyId() + ":" + now / 60;
     Long allowed = redis.execute(TAKE, List.of(minute, day(actor, now)),
         String.valueOf(actor.requestsPerMinute()), String.valueOf(actor.dailyLimit()));
+    return Long.valueOf(1).equals(allowed);
+  }
+
+  public boolean takeActivation(String clientKey) {
+    String key = (clientKey == null || clientKey.isBlank()) ? "unknown" : clientKey.strip();
+    long minute = Instant.now().getEpochSecond() / 60;
+    Long allowed = redis.execute(TAKE_SINGLE,
+        List.of("ic:open:activate:" + key + ":" + minute),
+        String.valueOf(ACTIVATION_LIMIT_PER_MINUTE));
     return Long.valueOf(1).equals(allowed);
   }
 

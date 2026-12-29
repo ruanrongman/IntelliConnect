@@ -96,10 +96,16 @@ public class ApiApplicationService {
   @Transactional
   public ApiApplicationEntity create(Application request) {
     var account = currentAccount();
-    if (!isAdmin(account) && (request.productLimit() > Application.MAX_PRODUCTS
-        || request.deviceLimit() > Application.MAX_DEVICES
-        || request.dailyLimit() > Application.MAX_DAILY_REQUESTS))
-      throw new ResponseStatusException(BAD_REQUEST, "超出自助应用额度");
+    if (!isAdmin(account)) {
+      if (request.productLimit() > Application.MAX_PRODUCTS
+          || request.deviceLimit() > Application.MAX_DEVICES
+          || request.dailyLimit() > Application.MAX_DAILY_REQUESTS)
+        throw new ResponseStatusException(BAD_REQUEST, "超出自助应用额度");
+      users.findLockedById(account.getId())
+          .orElseThrow(() -> new ResponseStatusException(FORBIDDEN));
+      if (apps.countByOwnerUserId(account.getId()) >= Application.MAX_APPLICATIONS)
+        throw new ResponseStatusException(CONFLICT, "自助应用数量已达上限");
+    }
     return save(request, account.getId(), account.getUsername());
   }
 
@@ -139,8 +145,12 @@ public class ApiApplicationService {
   public Issued issue(int id, Key request) {
     var account = currentAccount();
     var app = managed(account, id, true);
-    if (!isAdmin(account) && request.requestsPerMinute() > 60)
-      throw new ResponseStatusException(BAD_REQUEST, "超出自助密钥分钟限额");
+    if (!isAdmin(account)) {
+      if (request.requestsPerMinute() > 60)
+        throw new ResponseStatusException(BAD_REQUEST, "超出自助密钥分钟限额");
+      if (keys.countByApplicationIdAndRevokedFalse(app.getId()) >= Key.MAX_ACTIVE_KEYS)
+        throw new ResponseStatusException(CONFLICT, "应用密钥数量已达上限");
+    }
     return issueKey(app, request);
   }
 

@@ -28,6 +28,7 @@ public final class OpenApiRequest {
 
   public record Application(@NotBlank @Size(max = 80) String name,
       @Min(1) @Max(10000) Integer productLimit, @Min(1) Integer deviceLimit, @Min(1) Integer dailyLimit) {
+    public static final int MAX_APPLICATIONS = 5;
     public static final int MAX_PRODUCTS = 10;
     public static final int MAX_DEVICES = 100;
     public static final int MAX_DAILY_REQUESTS = 10000;
@@ -40,7 +41,9 @@ public final class OpenApiRequest {
   }
 
   public record Key(@NotBlank @Size(max = 80) String name, @NotEmpty Set<@NotBlank String> scopes,
-      @Min(1) @Max(100000) int requestsPerMinute, @Future Instant expiresAt) {}
+      @Min(1) @Max(100000) int requestsPerMinute, @Future Instant expiresAt) {
+    public static final int MAX_ACTIVE_KEYS = 10;
+  }
 
   public record Product(@NotBlank @Size(max = 80) String name) {}
 

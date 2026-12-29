@@ -150,6 +150,7 @@ class OpenApiIntegrationTest {
         return new OpenQuota(redis);
       var quota = mock(OpenQuota.class);
       when(quota.take(any())).thenReturn(true);
+      when(quota.takeActivation(any())).thenReturn(true);
       return quota;
     }
   }
@@ -196,6 +197,10 @@ class OpenApiIntegrationTest {
   OtaRepository firmware;
   @Autowired
   UserProductBindServiceImpl accountProducts;
+  @Autowired
+  OpenQuota quota;
+  @Autowired
+  OpenCatalogService catalogService;
   private MockMvc mvc;
   private final ObjectMapper json = new ObjectMapper();
   private String admin;
@@ -395,7 +400,11 @@ class OpenApiIntegrationTest {
     call(get(OPEN + "/products"), bearer, null);
     mvc.perform(post(OPEN + "/products").contentType("application/json")
         .content("{\"name\":\"denied\"}").header("Authorization", bearer))
-        .andExpect(status().isForbidden());
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.success").value(false))
+        .andExpect(jsonPath("$.errorCode").value(403));
+    var latestLog = call(get(base + "/logs"), admin, null).get("content").get(0);
+    assertEquals(403, latestLog.get("status").asInt());
     String path = base + "/keys/" + issued.get("id").asInt();
     call(put(path).param("state", "DISABLE"), admin, null);
     assertTrue(access.authenticate(bearer).isEmpty());
@@ -498,6 +507,85 @@ class OpenApiIntegrationTest {
     row.setExpiresAt(Instant.now().minusSeconds(1));
     keys.save(row);
     assertTrue(access.authenticate(key).isEmpty());
+  }
+
+  @Test
+  void selfServiceEnforcesApplicationAndActiveKeyLimits() throws Exception {
+    String owner = jwt(account("quota-owner", "guest"));
+    int firstApp = -1;
+    for (int i =
+        1; i <= top.rslly.iot.param.request.OpenApiRequest.Application.MAX_APPLICATIONS; i++) {
+      int id = call(post(APPS), owner, Map.of("name", "App-" + i)).get("id").asInt();
+      if (firstApp < 0)
+        firstApp = id;
+    }
+    mvc.perform(post(APPS).header("Authorization", owner).contentType("application/json")
+        .content("{\"name\":\"Overflow\"}"))
+        .andExpect(status().isConflict());
+
+    String keyPath = APPS + "/" + firstApp + "/keys";
+    int firstKeyId = -1;
+    for (int i = 1; i <= top.rslly.iot.param.request.OpenApiRequest.Key.MAX_ACTIVE_KEYS; i++) {
+      int keyId = call(post(keyPath), owner,
+          Map.of("name", "Key-" + i, "scopes", List.of("product:read"), "requestsPerMinute", 10))
+              .get("id").asInt();
+      if (firstKeyId < 0)
+        firstKeyId = keyId;
+    }
+    mvc.perform(post(keyPath).header("Authorization", owner).contentType("application/json")
+        .content("{\"name\":\"Overflow\",\"scopes\":[\"product:read\"],\"requestsPerMinute\":10}"))
+        .andExpect(status().isConflict());
+
+    // Revoking one key frees a slot for issuing a replacement key.
+    call(put(keyPath + "/" + firstKeyId).param("state", "REVOKE"), owner, null);
+    call(post(keyPath), owner,
+        Map.of("name", "Replacement", "scopes", List.of("product:read"), "requestsPerMinute", 10));
+  }
+
+  @Test
+  void deviceVisionRejectsInvalidTokenWith401AndNoStore() throws Exception {
+    mvc.perform(post("/api/v2/vision/explain").header("Authorization", "Bearer ic_dt_invalid"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.success").value(false))
+        .andExpect(jsonPath("$.errorCode").value(401));
+  }
+
+  @Test
+  void activationRateLimitAndStorageFailureReturn429And503() throws Exception {
+    if (System.getProperty("open.redis.port") != null)
+      return;
+    String body =
+        "{\"deviceId\":\"dev-1\",\"clientId\":\"client-1234567890\",\"ticket\":\"ic_act_dummy\"}";
+    when(quota.takeActivation(any())).thenReturn(false);
+    try {
+      mvc.perform(post(OPEN + "/activate").contentType("application/json").content(body))
+          .andExpect(status().isTooManyRequests())
+          .andExpect(jsonPath("$.errorCode").value(429));
+      when(quota.takeActivation(any()))
+          .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("redis down"));
+      mvc.perform(post(OPEN + "/activate").contentType("application/json").content(body))
+          .andExpect(status().isServiceUnavailable())
+          .andExpect(jsonPath("$.errorCode").value(503));
+    } finally {
+      reset(quota);
+      when(quota.take(any())).thenReturn(true);
+      when(quota.takeActivation(any())).thenReturn(true);
+    }
+  }
+
+  @Test
+  void malformedModelsConfigurationIsIgnoredSafely() {
+    Object previous =
+        org.springframework.test.util.ReflectionTestUtils.getField(catalogService, "allowedModels");
+    try {
+      org.springframework.test.util.ReflectionTestUtils.setField(catalogService, "allowedModels",
+          "malformed, :missingProvider, abc:badId, 0:zero, 42 : approved , 43:vision");
+      assertEquals(List.of("approved", "vision"), catalogService.models());
+    } finally {
+      org.springframework.test.util.ReflectionTestUtils.setField(catalogService, "allowedModels",
+          previous);
+    }
   }
 
   @Test
