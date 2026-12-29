@@ -31,6 +31,7 @@ import org.springframework.data.redis.core.RedisTemplate;
 import top.rslly.iot.services.McpEndpointConfigService;
 import top.rslly.iot.services.agent.OtaXiaozhiServiceImpl;
 import top.rslly.iot.utility.RedisUtil;
+import top.rslly.iot.services.agent.DeviceTokenService;
 import top.rslly.iot.utility.ai.chain.Router;
 import top.rslly.iot.utility.ai.mcp.McpProtocolDeal;
 import top.rslly.iot.utility.ai.mcp.McpWebsocket;
@@ -428,14 +429,33 @@ class XiaoZhiWebsocketMessageTest {
   }
 
   @Test
+  void unbindingClosesOnlyTheMatchingDeviceConnection() throws Exception {
+    String chat = "chatProduct42unit";
+    Session session = mock(Session.class);
+    when(session.getUserProperties()).thenReturn(Map.of("Device-Id", "unit"));
+    when(session.isOpen()).thenReturn(true);
+    var endpoint = new XiaoZhiWebsocket();
+    XiaoZhiWebsocket.clients.put(chat, session);
+    try {
+      endpoint.onDeviceUnbound(new OtaXiaozhiServiceImpl.DeviceUnbound(43, "unit"));
+      verifyNoInteractions(session);
+      endpoint.onDeviceUnbound(new OtaXiaozhiServiceImpl.DeviceUnbound(42, "unit"));
+      verify(session).close(any(jakarta.websocket.CloseReason.class));
+    } finally {
+      XiaoZhiWebsocket.clients.remove(chat, session);
+    }
+  }
+
+  @Test
   void registrationClosesDirectlyAndRetainsLegacyPromptOrder() throws Exception {
     String chatId = "register-legacy-device-test";
     Session session = mock(Session.class);
     RemoteEndpoint.Basic remote = mock(RemoteEndpoint.Basic.class);
-    RedisUtil redis = mock(RedisUtil.class);
+    DeviceTokenService tokens = mock(DeviceTokenService.class);
+    when(tokens.pair("test-device", null)).thenReturn("012345");
     McpProtocolDeal protocol = mock(McpProtocolDeal.class);
     XiaoZhiUtil xiaoZhiUtil = new XiaoZhiUtil();
-    ReflectionTestUtils.setField(xiaoZhiUtil, "redisUtil", redis);
+    ReflectionTestUtils.setField(xiaoZhiUtil, "deviceTokens", tokens);
     ReflectionTestUtils.setField(xiaoZhiUtil, "mcpProtocolDeal", protocol);
     XiaoZhiWebsocket endpoint = new XiaoZhiWebsocket();
     ReflectionTestUtils.setField(endpoint, "chatId", chatId);
@@ -483,7 +503,8 @@ class XiaoZhiWebsocketMessageTest {
       String text = prompt.getString("text");
       String code = text.substring(text.length() - 6);
       Assertions.assertTrue(code.matches("[0-9]{6}"));
-      verify(redis).set(code, "test-device", 300L);
+      verify(tokens).pair("test-device", null);
+      Assertions.assertEquals("012345", code);
       Assertions.assertEquals("start", JSON.parseObject(sent.poll(2, TimeUnit.SECONDS))
           .getString("state"));
       verifyNoInteractions(protocol);

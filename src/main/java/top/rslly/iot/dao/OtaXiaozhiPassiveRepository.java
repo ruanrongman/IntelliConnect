@@ -31,6 +31,9 @@ public interface OtaXiaozhiPassiveRepository
 
   List<OtaXiaozhiPassiveEntity> findAllByProductId(int productId);
 
+  org.springframework.data.domain.Page<OtaXiaozhiPassiveEntity> findAllByProductIdIn(
+      List<Integer> ids, org.springframework.data.domain.Pageable pageable);
+
   @Transactional
   List<OtaXiaozhiPassiveEntity> deleteAllById(int id);
 }

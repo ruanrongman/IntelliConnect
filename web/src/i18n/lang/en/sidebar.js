@@ -87,6 +87,7 @@ const product ={
   timeSchedule: 'Time Schedule'
 }
 const permission = {
+  openPlatform: 'API Keys',
   permission: 'SystemSetting',
   btnPermission: 'BtnPermission',
   pagePermission: 'PagePermission',

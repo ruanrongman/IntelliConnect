@@ -19,7 +19,6 @@
  */
 package top.rslly.iot.utility.smartVoice;
 
-import cn.hutool.captcha.generator.RandomGenerator;
 import com.alibaba.druid.sql.visitor.functions.Char;
 import com.alibaba.fastjson.JSONObject;
 import com.google.common.cache.Cache;
@@ -35,7 +34,7 @@ import top.rslly.iot.models.AdminConfigEntity;
 import top.rslly.iot.models.ProductAsrEntity;
 import top.rslly.iot.services.AdminConfigServiceImpl;
 import top.rslly.iot.dao.ProductAsrRepository;
-import top.rslly.iot.utility.RedisUtil;
+import top.rslly.iot.services.agent.DeviceTokenService;
 import top.rslly.iot.utility.ai.chain.Router;
 import top.rslly.iot.utility.ai.mcp.McpProtocolDeal;
 import top.rslly.iot.utility.ai.mcp.McpWebsocket;
@@ -81,7 +80,7 @@ public class XiaoZhiUtil {
   @Autowired
   private Router router;
   @Autowired
-  private RedisUtil redisUtil;
+  private DeviceTokenService deviceTokens;
   @Autowired
   private McpProtocolDeal mcpProtocolDeal;
   @Autowired
@@ -1164,10 +1163,6 @@ public class XiaoZhiUtil {
       return;
     }
 
-    RandomGenerator randomGenerator = new RandomGenerator("0123456789", 6);
-    String code = randomGenerator.generate();
-    String registerMsg = "请登录到控制面板添加设备，输入验证码" + code;
-
     Session session = XiaoZhiWebsocket.clients.get(chatId);
     if (session == null || !session.isOpen()) {
       log.error("WebSocket session不存在或已关闭: chatId={}", chatId);
@@ -1175,9 +1170,11 @@ public class XiaoZhiUtil {
     }
 
     String deviceId = XiaoZhiWebsocket.getDeviceId(session);
-    if (redisUtil != null && deviceId != null && code != null) {
-      redisUtil.set(code, deviceId, 60 * 5);
-    }
+    if (deviceId == null)
+      return;
+    String code =
+        deviceTokens.pair(deviceId, (String) session.getUserProperties().get("Client-Id"));
+    String registerMsg = "请登录到控制面板添加设备，输入验证码" + code;
 
     long generation = XiaoZhiWebsocket.nextGeneration(chatId);
     sendText(chatId, registerMsg, generation);

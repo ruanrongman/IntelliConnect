@@ -79,6 +79,8 @@ class OtaXiaozhiServiceImplTest {
   @Mock
   private RedisUtil redis;
   @Mock
+  private DeviceTokenService deviceTokens;
+  @Mock
   private SafetyServiceImpl safety;
   @InjectMocks
   private OtaXiaozhiServiceImpl service;

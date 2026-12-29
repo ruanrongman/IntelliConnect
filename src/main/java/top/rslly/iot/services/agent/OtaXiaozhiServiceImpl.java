@@ -19,7 +19,6 @@
  */
 package top.rslly.iot.services.agent;
 
-import cn.hutool.captcha.generator.RandomGenerator;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import com.alibaba.fastjson.serializer.SerializerFeature;
@@ -47,6 +46,7 @@ import top.rslly.iot.param.request.OtaXiaozhi;
 import top.rslly.iot.param.response.OtaXiaozhiDeviceResponse;
 import top.rslly.iot.param.response.OtaXiaozhiStatsResponse;
 import top.rslly.iot.utility.JwtTokenUtil;
+import top.rslly.iot.utility.OpenCredentials;
 import top.rslly.iot.utility.RedisUtil;
 import top.rslly.iot.utility.result.JsonResult;
 import top.rslly.iot.utility.result.ResultCode;
@@ -94,6 +94,10 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
   private UserRepository userRepository;
   @Autowired
   private RedisUtil redisUtil;
+  @Resource
+  private DeviceTokenService deviceTokens;
+  @Autowired
+  private org.springframework.context.ApplicationEventPublisher events;
   @Autowired
   private OtaXiaozhiPassiveRepository otaXiaozhiPassiveRepository;
   @Autowired
@@ -104,6 +108,12 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
   private String otaVersion;
   @Value("${ota.xiaozhi.control-url}")
   private String controlUrl;
+
+  public record DeviceUnbound(int productId, String deviceId) {}
+
+  public boolean authorizeDevice(String header, String deviceId, int productId) {
+    return deviceTokens.matches(header, deviceId, productId);
+  }
 
   @Override
   public List<OtaXiaozhiEntity> findAllById(int id) {
@@ -289,11 +299,16 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
       if (!BINDING_CODE_PATTERN.matcher(code).matches()) {
         return ResultTool.fail(ResultCode.USER_CODE_ERROR);
       }
-      if (!(redisUtil.get(code)instanceof String registeredDeviceId)
-          || registeredDeviceId.isBlank()) {
+      var pairing = deviceTokens.consume(code);
+      if (pairing.isPresent()) {
+        mac = pairing.get().deviceId();
+      } else if (redisUtil.get(code)instanceof String registeredDeviceId
+          && !registeredDeviceId.isBlank()) {
+        // Codes issued by pre-upgrade servers remain usable for their original five minute TTL.
+        mac = registeredDeviceId;
+      } else {
         return ResultTool.fail(ResultCode.USER_CODE_ERROR);
       }
-      mac = registeredDeviceId;
     }
 
     String deviceId = mac;
@@ -310,20 +325,40 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
   }
 
   private JsonResult<?> saveBinding(OtaXiaozhi otaXiaozhi, String deviceId, String token) {
+    String raw = token.replace(JwtTokenUtil.TOKEN_PREFIX, "");
+    return saveBinding(otaXiaozhi, deviceId, entity -> {
+      entity.setUserName(JwtTokenUtil.getUsername(raw));
+      entity.setRole(JwtTokenUtil.getUserRole(raw));
+    });
+  }
+
+  @Transactional(rollbackFor = Exception.class)
+  public JsonResult<?> bindApplication(int appId, int productId, String nickName,
+      DeviceTokenService.Pairing device) {
+    OtaXiaozhi request = new OtaXiaozhi();
+    request.setNickName(nickName);
+    request.setProductId(productId);
+    return saveBinding(request, device.deviceId(), entity -> {
+      entity.setUserName("app_" + appId);
+      entity.setRole("APPLICATION");
+      entity.setClientDigest(device.clientDigest());
+    });
+  }
+
+  private JsonResult<?> saveBinding(OtaXiaozhi otaXiaozhi, String deviceId,
+      java.util.function.Consumer<OtaXiaozhiEntity> identity) {
     if (!otaXiaozhiRepository.findAllByDeviceId(deviceId).isEmpty()) {
       return ResultTool.fail(ResultCode.ENTITY_EXIST);
     }
 
-    String tokenDeal = token.replace(JwtTokenUtil.TOKEN_PREFIX, "");
     OtaXiaozhiEntity otaXiaozhiEntity = new OtaXiaozhiEntity();
     otaXiaozhiEntity.setDeviceId(deviceId);
     otaXiaozhiEntity.setNickName(otaXiaozhi.getNickName());
     otaXiaozhiEntity.setProductId(otaXiaozhi.getProductId());
-    otaXiaozhiEntity.setUserName(JwtTokenUtil.getUsername(tokenDeal));
+    identity.accept(otaXiaozhiEntity);
     otaXiaozhiEntity.setBoardType("未知");
     otaXiaozhiEntity.setBoardName("未知");
     otaXiaozhiEntity.setStatus("disconnected");
-    otaXiaozhiEntity.setRole(JwtTokenUtil.getUserRole(tokenDeal));
     var result = otaXiaozhiRepository.save(otaXiaozhiEntity);
     return ResultTool.success(result);
   }
@@ -350,9 +385,17 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
       String activationVersion = request.getHeader("Activation-Version");
       String deviceId = request.getHeader("Device-Id");
       String clientId = request.getHeader("Client-Id");
-      if (activationVersion == null || deviceId == null || clientId == null) {
+      if (activationVersion == null || deviceId == null || deviceId.isBlank() || clientId == null) {
         throw new IllegalArgumentException(
             "Required headers missing: Activation-Version, Device-Id or Client-Id");
+      }
+      var otaXiaozhiEntityList = otaXiaozhiRepository.findAllByDeviceId(deviceId);
+      if (!otaXiaozhiEntityList.isEmpty()) {
+        var binding = otaXiaozhiEntityList.getFirst();
+        if (binding.getClientDigest() != null
+            && !binding.getClientDigest().equals(OpenCredentials.digest(clientId))) {
+          throw new IllegalArgumentException("Invalid device identity");
+        }
       }
       String version = activationVersion;
       log.info("activationVersion: " + activationVersion);
@@ -373,7 +416,6 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
       // }
       // }
       JSONObject body = JSON.parseObject(request.getInputStream(), JSONObject.class);
-      log.info("body: " + body);
       if (body == null || !body.containsKey("application")) {
         throw new IllegalArgumentException("Missing 'application' object in request body");
       }
@@ -416,7 +458,6 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
       Map<String, Object> firmware = new HashMap<>();
       firmware.put("version", otaVersion);
       firmware.put("url", "");
-      var otaXiaozhiEntityList = otaXiaozhiRepository.findAllByDeviceId(deviceId);
       // websocket
       Map<String, String> websocket = new HashMap<>();
       // nickname
@@ -426,7 +467,7 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
         String token = JwtTokenUtil.createToken(deviceId, "xiaozhi_ota");
         websocket.put("token", token);
       } else {
-        var res = otaXiaozhiRepository.findAllByDeviceId(deviceId);
+        var res = otaXiaozhiEntityList;
         try {
           var otaXiaozhiPassiveEntityList =
               otaXiaozhiPassiveRepository.findAllByProductId(res.get(0).getProductId());
@@ -441,7 +482,7 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
         response.put("firmware", firmware);
         nickname = res.getFirst().getNickName();
         websocket.put("url", otaUrl + "/xiaozhi/v1/" + res.get(0).getProductId());
-        String token = JwtTokenUtil.createToken(res.get(0).getUserName(), res.get(0).getRole());
+        String token = deviceTokens.issue(res.getFirst());
         websocket.put("token", token);
       }
       response.put("nickname", nickname);
@@ -449,9 +490,7 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
 
       // activation info if not yet activated
       if (otaXiaozhiEntityList.isEmpty() && (version.equals("2") || version.equals("2.0.0"))) {
-        RandomGenerator randomGenerator = new RandomGenerator("0123456789", 6);
-        String code = randomGenerator.generate();
-        redisUtil.set(code, deviceId, 60 * 5);
+        String code = deviceTokens.pair(deviceId, clientId);
         Map<String, Object> activation = new HashMap<>();
         activation.put("message", controlUrl + "\n" + code);
         activation.put("code", code);
@@ -470,7 +509,7 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
     } catch (Exception e) {
       response.clear();
       response.put("status", "error");
-      response.put("message", "Unexpected error: " + e.getMessage());
+      response.put("message", "Device configuration unavailable");
     }
     return JSON.toJSONString(response, SerializerFeature.PrettyFormat);
   }
@@ -514,6 +553,9 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
       return ResultTool.fail(ResultCode.COMMON_FAIL);
     } else {
       var result = otaXiaozhiRepository.deleteAllById(id);
+      for (var device : result) {
+        events.publishEvent(new DeviceUnbound(device.getProductId(), device.getDeviceId()));
+      }
       return ResultTool.success(result);
     }
   }

@@ -21,6 +21,7 @@ package top.rslly.iot.services;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import top.rslly.iot.dao.ApiApplicationProductBindRepository;
 import top.rslly.iot.dao.ProductRepository;
 import top.rslly.iot.dao.UserProductBindRepository;
 import top.rslly.iot.dao.UserRepository;
@@ -43,6 +44,8 @@ public class UserProductBindServiceImpl implements UserProductBindService {
   private UserRepository userRepository;
   @Resource
   private ProductRepository productRepository;
+  @Resource
+  private ApiApplicationProductBindRepository applicationProducts;
 
   @Override
   public List<UserProductBindEntity> findAllByUserId(int userId) {
@@ -112,7 +115,9 @@ public class UserProductBindServiceImpl implements UserProductBindService {
         productList.get(0).getId());
     if (res.isEmpty())
       return ResultTool.fail(ResultCode.NO_PERMISSION);
-    userProductBindRepository.deleteById(res.get(0).getId());
+    var binding = res.getFirst();
+    userProductBindRepository.deleteById(binding.getId());
+    applicationProducts.revokeForUser(binding.getUserId(), binding.getProductId());
     return ResultTool.success();
   }
 }

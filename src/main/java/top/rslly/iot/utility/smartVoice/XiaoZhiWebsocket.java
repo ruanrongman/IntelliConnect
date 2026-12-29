@@ -640,14 +640,28 @@ public class XiaoZhiWebsocket {
     }
     this.chatId = "chatProduct" + chatId + deviceId;
     this.productId = Integer.parseInt(chatId);
-    if (safetyService != null && !safetyService.controlAuthorizeProduct(token, productId)) {
+    boolean deviceCredential =
+        token != null && (token.startsWith("ic_dt_") || token.startsWith("Bearer ic_dt_"));
+    boolean authorized = false;
+    try {
+      authorized = deviceCredential
+          ? otaXiaozhiService != null
+              && otaXiaozhiService.authorizeDevice(token, deviceId, productId)
+          : token != null && safetyService != null
+              && safetyService.controlAuthorizeProduct(token, productId);
+    } catch (RuntimeException e) {
+      log.warn("设备连接认证失败，类型 {}", e.getClass().getSimpleName());
+    }
+    if (!authorized) {
       try {
         session.getBasicRemote().sendText("没有权限");
-        session.close();
-        return;
-      } catch (IOException e) {
-        log.info("发送失败");
+      } catch (IOException ignored) {
       }
+      try {
+        session.close();
+      } catch (IOException ignored) {
+      }
+      return;
     }
     if (productService != null && productService.findAllById(productId).isEmpty()) {
       try {
@@ -656,6 +670,7 @@ public class XiaoZhiWebsocket {
         return;
       } catch (IOException e) {
         log.info("发送失败");
+        return;
       }
     }
     Session oldSession = null;
@@ -708,7 +723,6 @@ public class XiaoZhiWebsocket {
         log.info("xiaozhi reconnect replaced old session, chatId={}", this.chatId);
       }
     }
-    log.info("header{}", token);
   }
 
   /**
@@ -1004,6 +1018,14 @@ public class XiaoZhiWebsocket {
       } catch (RuntimeException e) {
         log.warn("取消ASR会话失败，chatId={}", chatId, e);
       }
+    }
+  }
+
+  @org.springframework.transaction.event.TransactionalEventListener
+  public void onDeviceUnbound(OtaXiaozhiServiceImpl.DeviceUnbound event) {
+    Session session = clients.get("chatProduct" + event.productId() + event.deviceId());
+    if (session != null && event.deviceId().equals(getDeviceId(session))) {
+      closeSession(session, "Device unbound");
     }
   }
 

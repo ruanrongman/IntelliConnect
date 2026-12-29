@@ -32,4 +32,7 @@ public interface OtaRepository extends JpaRepository<OtaEntity, Long> {
   List<OtaEntity> findAllByProductIdAndName(int productId, String name);
 
   List<OtaEntity> findAllByProductId(int productId);
+
+  org.springframework.data.domain.Page<OtaEntity> findAllByProductIdIn(List<Integer> ids,
+      org.springframework.data.domain.Pageable pageable);
 }

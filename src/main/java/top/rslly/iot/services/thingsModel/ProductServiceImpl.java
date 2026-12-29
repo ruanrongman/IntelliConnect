@@ -59,6 +59,8 @@ public class ProductServiceImpl implements ProductService {
   @Resource
   private ProductRepository productRepository;
   @Resource
+  private ApiApplicationProductBindRepository applicationBinds;
+  @Resource
   private ProductModelRepository productModelRepository;
   @Resource
   private WxProductBindRepository wxProductBindRepository;
@@ -415,6 +417,7 @@ public class ProductServiceImpl implements ProductService {
     condition &= codingAgentSessionList.isEmpty();
     if (condition) {
       List<ProductEntity> result = productRepository.deleteById(id);
+      applicationBinds.deleteByProductId(id);
       productByIdCache.invalidate(id);
       if (result.isEmpty())
         return ResultTool.fail(ResultCode.PARAM_NOT_VALID);
