@@ -180,7 +180,8 @@ ota:
     path: D://temp-rainy//
     url: http://127.0.0.1:8080/api/v2/micro/
   xiaozhi:
-    url: ws://127.0.0.1:8080
+    # 平台对外访问的基础地址，真机请填写设备可访问的 IP 或域名（HTTP/HTTPS）
+    baseurl: http://127.0.0.1:8080
     version: 1.9.2
     control-url: control.rslly.top
 rag:

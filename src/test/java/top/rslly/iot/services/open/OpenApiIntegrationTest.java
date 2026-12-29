@@ -66,7 +66,7 @@ import top.rslly.iot.utility.ai.tools.*;
 @TestPropertySource(
     properties = {"product-limit=2", "ota.bin.path=${java.io.tmpdir}/",
         "ota.bin.url=https://example.invalid/",
-        "ota.xiaozhi.url=wss://example.invalid", "ota.xiaozhi.version=1",
+        "ota.xiaozhi.baseurl=https://example.invalid", "ota.xiaozhi.version=1",
         "ota.xiaozhi.control-url=test", "open-api.models=42:approved",
         "jwt.secret=test-only-test-only-test-only-test-only-test-only-test-only-test-only"})
 class OpenApiIntegrationTest {
@@ -74,7 +74,7 @@ class OpenApiIntegrationTest {
   @EnableWebMvc
   @EnableTransactionManagement(proxyTargetClass = true)
   @Import({SecurityConfig.class, OpenApiSecurityConfig.class, MyAccessDeniedHandlerimplements.class,
-      JwtTokenUtil.class,
+      XiaoZhiEndpoints.class, JwtTokenUtil.class,
       ApiApplicationController.class, OpenApiController.class, ApiApplicationService.class,
       UserProductBindServiceImpl.class,
       OpenAccessService.class, OpenDeviceService.class,

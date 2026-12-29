@@ -11,6 +11,9 @@ export function importXiaoZhiDevices(file) {
   return request({ url: importUrl, method: 'post', data })
 }
 
+export const getXiaoZhiConfig = () =>
+  request({ url: '/api/v2/xiaozhi/otaManage/config', method: 'get' })
+
 export const getXiaoZhiManager = (data) =>
   request({
     url: '/api/v2/xiaozhi/otaManage',
