@@ -27,6 +27,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -47,6 +48,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
+import top.rslly.iot.config.XiaoZhiEndpoints;
 import top.rslly.iot.controllers.Tool;
 import top.rslly.iot.dao.OtaXiaozhiRepository;
 import top.rslly.iot.dao.ProductRepository;
@@ -82,6 +84,20 @@ class OtaXiaozhiServiceImplTest {
   private SafetyServiceImpl safety;
   @InjectMocks
   private OtaXiaozhiServiceImpl service;
+
+  @Test
+  void exposesConfiguredOtaAddress() throws Exception {
+    var controller = new Tool();
+    ReflectionTestUtils.setField(controller, "otaXiaozhiService", service);
+    ReflectionTestUtils.setField(service, "endpoints",
+        new XiaoZhiEndpoints("https://iot.example.com/gateway/"));
+    MockMvcBuilders.standaloneSetup(controller).build()
+        .perform(get("/api/v2/xiaozhi/otaManage/config").header("Authorization", "token"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.errorCode").value(200))
+        .andExpect(jsonPath("$.data.otaUrl").value("https://iot.example.com/gateway/xiaozhi/ota/"));
+    verifyNoInteractions(devices, products, users, bindings, redis);
+  }
+
 
   @Test
   void bindsThroughHttpWithMacAndNoCode() throws Exception {

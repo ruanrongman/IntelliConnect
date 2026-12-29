@@ -25,6 +25,7 @@ import com.alibaba.fastjson.JSONObject;
 import com.alibaba.fastjson.serializer.SerializerFeature;
 import com.google.common.util.concurrent.Striped;
 import lombok.extern.slf4j.Slf4j;
+import top.rslly.iot.config.XiaoZhiEndpoints;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
@@ -98,8 +99,8 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
   private OtaXiaozhiPassiveRepository otaXiaozhiPassiveRepository;
   @Autowired
   private OtaXiaozhiPassiveServiceImpl otaXiaozhiPassiveService;
-  @Value("${ota.xiaozhi.url}")
-  private String otaUrl;
+  @Autowired
+  private XiaoZhiEndpoints endpoints;
   @Value("${ota.xiaozhi.version}")
   private String otaVersion;
   @Value("${ota.xiaozhi.control-url}")
@@ -233,6 +234,11 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
           device.getNickName(), device.getBoardType(), device.getBoardName(), device.getUserName(),
           device.getStatus());
     });
+  }
+
+  @Override
+  public JsonResult<?> otaConfig() {
+    return ResultTool.success(Map.of("otaUrl", endpoints.otaUrl()));
   }
 
   @Override
@@ -422,7 +428,7 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
       // nickname
       String nickname = "";
       if (otaXiaozhiEntityList.isEmpty()) {
-        websocket.put("url", otaUrl + "/xiaozhi/v1/register");
+        websocket.put("url", endpoints.registerUrl());
         String token = JwtTokenUtil.createToken(deviceId, "xiaozhi_ota");
         websocket.put("token", token);
       } else {
@@ -440,7 +446,7 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
         }
         response.put("firmware", firmware);
         nickname = res.getFirst().getNickName();
-        websocket.put("url", otaUrl + "/xiaozhi/v1/" + res.get(0).getProductId());
+        websocket.put("url", endpoints.deviceUrl(res.get(0).getProductId()));
         String token = JwtTokenUtil.createToken(res.get(0).getUserName(), res.get(0).getRole());
         websocket.put("token", token);
       }

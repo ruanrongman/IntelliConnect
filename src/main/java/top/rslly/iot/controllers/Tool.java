@@ -506,6 +506,12 @@ public class Tool {
     return otaXiaozhiService.otaPage(header, pageNum, pageSize, productId);
   }
 
+  @Operation(summary = "查询小智设备 OTA 地址")
+  @RequestMapping(value = "/xiaozhi/otaManage/config", method = RequestMethod.GET)
+  public JsonResult<?> xiaoZhiOtaConfig() {
+    return otaXiaozhiService.otaConfig();
+  }
+
   @Operation(summary = "查询小智设备连接统计")
   @RequestMapping(value = "/xiaozhi/otaManage/stats", method = RequestMethod.GET)
   public JsonResult<?> xiaoZhiOtaStats(@RequestHeader("Authorization") String header) {

@@ -6,22 +6,19 @@ AI小智是由虾哥研发的一款以情感交互为核心的开源AI语音对�
 > 注意：本平台使用的是AI小智的开源终端代码，AI小智的终端代码用于商业用途请联系作者获取授权。
 > 以下接入属于开发者使用教程，如需简单体验请直接使用本平台提供的智控台进行体验。
 * 1. 获取AI小智终端代码：[https://github.com/78/xiaozhi-esp32](https://github.com/78/xiaozhi-esp32)
-* 2. 根据文档进行终端代码的编译和烧录，并替换成自己的WiFi和OTA服务器地址，详情可以参考小智的百科全书。
-     本平台的OTA地址为[http://localhost:8080/xiaozhi/ota/](http://localhost:8080/xiaozhi/ota/)
-     接入该地址后，如果AI小智没有绑定就会自动播报验证码。
-* 3.修改配置文件OTA的websocket更新地址（如需远程部署，否则可以忽略）
+* 2. 在后端 application.yaml 中填写设备能够访问的地址，重启后端。
+
 ```yaml
 ota:
-  bin:
-    path: D://temp-rainy//
-    url: http://127.0.0.1:8080/api/v2/micro/(固件升级URL)
   xiaozhi:
-    url: ws://127.0.0.1:8080(改成你部署的域名)
-    version: 1.9.2 (改成你的版本号)
+    baseurl: https://iot.example.com
 ```
 
-3. 通过下面接口进行绑定
+升级时将旧的 `ota.xiaozhi.url`（环境变量 `OTA_XIAOZHI_URL`）改为 `ota.xiaozhi.baseurl`（`OTA_XIAOZHI_BASEURL`），协议从 ws/wss 改为 http/https。可以包含端口和代理路径前缀，无需填写 OTA 路径。上例生成 `https://iot.example.com/xiaozhi/ota/`，语音与 MCP 使用 wss。反向代理须同时转发 HTTP 和 WebSocket。局域网可使用服务器的局域网 IP，127.0.0.1 和 localhost 在设备上指向设备本身。固件下载地址仍由 ota.bin.url 单独设置。
 
+* 3. 已烧录小智固件的设备可通过 USB 数据线连接电脑。在桌面 Chrome 或 Edge 通过 HTTPS 或 localhost 打开管理页，进入小智设备管理，点击「配置设备」。关闭其他串口工具，选择串口，必要时按住 BOOT 并点按 RESET 进入下载模式。核对 OTA 地址、NVS 分区及 wifi/ota_url 后确认写入，校验完成前不要断电或拔线。仅对已确认运行小智固件的设备使用，写入中断可能导致设置丢失。若设备未自动启动，松开 BOOT 后按 RESET。也可在支持自定义 OTA 的固件配网页手动填写同一地址。
+
+* 4. 设备联网后会请求 OTA，未绑定时会播报验证码。在「新建配置」中绑定，或使用下面的接口。
 ```bash
 curl -X POST "http://localhost:8080/api/v2/xiaozhi/otaManage" \
    --header 'Authorization: {your token}' \

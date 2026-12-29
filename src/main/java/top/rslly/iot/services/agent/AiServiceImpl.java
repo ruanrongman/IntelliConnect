@@ -23,6 +23,7 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import top.rslly.iot.config.XiaoZhiEndpoints;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -76,8 +77,8 @@ public class AiServiceImpl implements AiService {
   private String audioTempUrl;
   @Value("${ai.vision-model}")
   private String visionModel;
-  @Value("${ota.xiaozhi.url}")
-  private String otaUrl;
+  @Autowired
+  private XiaoZhiEndpoints endpoints;
   @Value("${ai.stream.max-input-chars:60000}")
   private int streamMaxInputChars;
   @Autowired
@@ -520,7 +521,7 @@ public class AiServiceImpl implements AiService {
     }
     String endpointChatId = McpWebsocket.getEndpointChatId(productId, endpointIndex);
     String token = JwtTokenUtil.createNoExpireToken(endpointChatId, "mcp_endpoint");
-    String url = otaUrl + "/mcp?" + "token=" + token;
+    String url = endpoints.mcpUrl(token);
     Map<String, Object> result = new HashMap<>();
     result.put("url", url);
     result.put("endpointIndex", endpointIndex);
