@@ -28,8 +28,8 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import top.rslly.iot.param.request.OpenApiRequest.*;
-import top.rslly.iot.param.request.ProductRole;
 import top.rslly.iot.param.request.ProductLlmModel;
+import top.rslly.iot.param.request.ProductRole;
 import top.rslly.iot.param.request.ProductVoiceDiy;
 import top.rslly.iot.services.open.*;
 import top.rslly.iot.utility.result.*;
@@ -42,21 +42,15 @@ public class OpenApiController {
   private final OpenDeviceService devices;
   private final OpenFirmwareService ota;
 
-  public record Voice(@NotBlank @Size(max = 255) String voice) {}
-
-  public record Unbind(@Positive int id) {}
-
-  public record Rename(@NotBlank @Size(max = 80) String nickName) {}
-
   @PostMapping("/activate")
   public JsonResult<?> activate(@Valid @RequestBody Activation body) {
-    return ResultTool.success(devices.activate(body));
+    return devices.activate(body);
   }
 
   @GetMapping("/me")
   @PreAuthorize("isAuthenticated()")
   public JsonResult<?> getMe(@AuthenticationPrincipal OpenIdentity actor) {
-    return ResultTool.success(catalog.info(actor));
+    return catalog.info(actor);
   }
 
   @GetMapping("/permissions")
@@ -68,7 +62,7 @@ public class OpenApiController {
   @GetMapping("/usage")
   @PreAuthorize("isAuthenticated()")
   public JsonResult<?> getUsage(@AuthenticationPrincipal OpenIdentity actor) {
-    return ResultTool.success(catalog.usage(actor));
+    return catalog.usage(actor);
   }
 
   @GetMapping("/products")
@@ -76,22 +70,22 @@ public class OpenApiController {
   public JsonResult<?> getProducts(@AuthenticationPrincipal OpenIdentity actor,
       @RequestParam(defaultValue = "1") @Min(1) int pageNum,
       @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize) {
-    return ResultTool.success(catalog.products(actor.applicationId(),
-        PageRequest.of(pageNum - 1, pageSize, Sort.by("id").descending())));
+    return catalog.products(actor.applicationId(),
+        PageRequest.of(pageNum - 1, pageSize, Sort.by("id").descending()));
   }
 
   @GetMapping("/products/{id}")
   @PreAuthorize("hasAuthority('product:read')")
   public JsonResult<?> getProductsById(@AuthenticationPrincipal OpenIdentity actor,
       @PathVariable int id) {
-    return ResultTool.success(catalog.product(actor.applicationId(), id));
+    return catalog.product(actor.applicationId(), id);
   }
 
   @PostMapping("/products")
   @PreAuthorize("hasAuthority('product:write')")
   public JsonResult<?> postProducts(@AuthenticationPrincipal OpenIdentity actor,
       @Valid @RequestBody Product body) {
-    return ResultTool.success(catalog.createProduct(actor.applicationId(), body.name()));
+    return catalog.createProduct(actor.applicationId(), body.getName());
   }
 
   @GetMapping("/agents")
@@ -99,22 +93,22 @@ public class OpenApiController {
   public JsonResult<?> getAgents(@AuthenticationPrincipal OpenIdentity actor,
       @RequestParam(defaultValue = "1") @Min(1) int pageNum,
       @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize) {
-    return ResultTool.success(catalog.agents(actor.applicationId(),
-        PageRequest.of(pageNum - 1, pageSize, Sort.by("id").descending())));
+    return catalog.agents(actor.applicationId(),
+        PageRequest.of(pageNum - 1, pageSize, Sort.by("id").descending()));
   }
 
   @GetMapping("/agents/{id}")
   @PreAuthorize("hasAuthority('agent:read')")
   public JsonResult<?> getAgentsById(@AuthenticationPrincipal OpenIdentity actor,
       @PathVariable int id) {
-    return ResultTool.success(catalog.agent(actor.applicationId(), id));
+    return catalog.agent(actor.applicationId(), id);
   }
 
   @PostMapping("/agents")
   @PreAuthorize("hasAuthority('agent:write') and (#body.productId > 0 or hasAuthority('product:write'))")
   public JsonResult<?> postAgents(@AuthenticationPrincipal OpenIdentity actor,
       @Valid @RequestBody ProductRole body) {
-    return ResultTool.success(catalog.createAgent(actor.applicationId(), body));
+    return catalog.createAgent(actor.applicationId(), body);
   }
 
   @PutMapping("/agents/{id}")
@@ -122,7 +116,7 @@ public class OpenApiController {
   public JsonResult<?> putAgentsById(@AuthenticationPrincipal OpenIdentity actor,
       @PathVariable int id,
       @Valid @RequestBody ProductRole body) {
-    return ResultTool.success(catalog.updateAgent(actor, id, body));
+    return catalog.updateAgent(actor, id, body);
   }
 
   @DeleteMapping("/agents/{id}")
@@ -135,13 +129,26 @@ public class OpenApiController {
   @GetMapping("/voices")
   @PreAuthorize("hasAuthority('voice:read')")
   public JsonResult<?> getVoices(@AuthenticationPrincipal OpenIdentity actor) {
-    return ResultTool.success(catalog.voices());
+    return catalog.voices();
+  }
+
+  @GetMapping("/providers")
+  @PreAuthorize("hasAuthority('model:read')")
+  public JsonResult<?> getProviders(@AuthenticationPrincipal OpenIdentity actor) {
+    return catalog.providers(actor.applicationId());
+  }
+
+  @GetMapping("/providers/{providerId}/models")
+  @PreAuthorize("hasAuthority('model:read')")
+  public JsonResult<?> getProviderModels(@AuthenticationPrincipal OpenIdentity actor,
+      @PathVariable int providerId) {
+    return catalog.providerModels(actor.applicationId(), providerId);
   }
 
   @GetMapping("/models")
   @PreAuthorize("hasAuthority('model:read')")
   public JsonResult<?> getModels(@AuthenticationPrincipal OpenIdentity actor) {
-    return ResultTool.success(catalog.models());
+    return catalog.models(actor.applicationId());
   }
 
   @PutMapping("/agents/{id}/voice")
@@ -149,7 +156,7 @@ public class OpenApiController {
   public JsonResult<?> putAgentsByIdVoice(@AuthenticationPrincipal OpenIdentity actor,
       @PathVariable int id,
       @Valid @RequestBody Voice body) {
-    return catalog.voice(actor.applicationId(), id, body.voice());
+    return catalog.voice(actor.applicationId(), id, body.getVoice());
   }
 
   @PutMapping("/agents/{id}/voice-settings")
@@ -173,42 +180,42 @@ public class OpenApiController {
   public JsonResult<?> getDevices(@AuthenticationPrincipal OpenIdentity actor,
       @RequestParam(defaultValue = "1") @Min(1) int pageNum,
       @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize) {
-    return ResultTool.success(devices.devices(actor.applicationId(),
-        PageRequest.of(pageNum - 1, pageSize, Sort.by("id").descending())));
+    return devices.devices(actor.applicationId(),
+        PageRequest.of(pageNum - 1, pageSize, Sort.by("id").descending()));
   }
 
   @GetMapping("/devices/{id}")
   @PreAuthorize("hasAuthority('device:read')")
   public JsonResult<?> getDevicesById(@AuthenticationPrincipal OpenIdentity actor,
       @PathVariable int id) {
-    return ResultTool.success(devices.device(actor.applicationId(), id));
+    return devices.device(actor.applicationId(), id);
   }
 
   @PutMapping("/devices/{id}")
   @PreAuthorize("hasAuthority('device:write')")
   public JsonResult<?> rename(@AuthenticationPrincipal OpenIdentity actor, @PathVariable int id,
       @Valid @RequestBody Rename request) {
-    return devices.rename(actor.applicationId(), id, request.nickName());
+    return devices.rename(actor.applicationId(), id, request.getNickName());
   }
 
   @GetMapping("/devices/stats")
   @PreAuthorize("hasAuthority('device:read')")
   public JsonResult<?> getDevicesStats(@AuthenticationPrincipal OpenIdentity actor) {
-    return ResultTool.success(devices.stats(actor.applicationId()));
+    return devices.stats(actor.applicationId());
   }
 
   @PostMapping("/devices/bind")
   @PreAuthorize("hasAuthority('device:bind')")
   public JsonResult<?> postDevicesBind(@AuthenticationPrincipal OpenIdentity actor,
       @Valid @RequestBody Binding body) {
-    return ResultTool.success(devices.bind(actor.applicationId(), body));
+    return devices.bind(actor.applicationId(), body);
   }
 
   @PostMapping("/devices/unbind")
   @PreAuthorize("hasAuthority('device:unbind')")
   public JsonResult<?> postDevicesUnbind(@AuthenticationPrincipal OpenIdentity actor,
       @Valid @RequestBody Unbind body) {
-    return devices.unbind(actor.applicationId(), body.id());
+    return devices.unbind(actor.applicationId(), body.getId());
   }
 
   @GetMapping("/firmwares")
@@ -216,15 +223,15 @@ public class OpenApiController {
   public JsonResult<?> getFirmwares(@AuthenticationPrincipal OpenIdentity actor,
       @RequestParam(defaultValue = "1") @Min(1) int pageNum,
       @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize) {
-    return ResultTool.success(ota.list(actor.applicationId(),
-        PageRequest.of(pageNum - 1, pageSize, Sort.by("id").descending())));
+    return ota.list(actor.applicationId(),
+        PageRequest.of(pageNum - 1, pageSize, Sort.by("id").descending()));
   }
 
   @GetMapping("/firmwares/{id}")
   @PreAuthorize("hasAuthority('ota:read')")
   public JsonResult<?> getFirmwaresById(@AuthenticationPrincipal OpenIdentity actor,
       @PathVariable int id) {
-    return ResultTool.success(ota.get(actor.applicationId(), id));
+    return ota.get(actor.applicationId(), id);
   }
 
   @PostMapping("/firmwares")
@@ -233,7 +240,7 @@ public class OpenApiController {
       @RequestParam int productId,
       @RequestParam @NotBlank @Size(max = 128) String name,
       @RequestPart("file") MultipartFile file) {
-    return ResultTool.success(ota.upload(actor.applicationId(), productId, name.strip(), file));
+    return ota.upload(actor.applicationId(), productId, name.strip(), file);
   }
 
   @DeleteMapping("/firmwares/{id}")
@@ -255,8 +262,8 @@ public class OpenApiController {
   public JsonResult<?> getOtaReleases(@AuthenticationPrincipal OpenIdentity actor,
       @RequestParam(defaultValue = "1") @Min(1) int pageNum,
       @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize) {
-    return ResultTool.success(ota.releases(actor.applicationId(),
-        PageRequest.of(pageNum - 1, pageSize, Sort.by("id").descending())));
+    return ota.releases(actor.applicationId(),
+        PageRequest.of(pageNum - 1, pageSize, Sort.by("id").descending()));
   }
 
   @DeleteMapping("/ota/releases/{id}")

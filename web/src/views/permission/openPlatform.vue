@@ -3,7 +3,10 @@
     <header>
       <div>
         <h1>API Key 管理</h1>
-        <p>创建应用，选择要授权的产品，再为第三方创建 API Key。调用地址 <code>/open/v1</code></p>
+        <p>
+          创建应用，选择要授权的产品与模型供应商，再为第三方创建 API Key。调用地址
+          <code>/open/v1</code>
+        </p>
       </div>
       <a-space wrap>
         <a-button v-if="isAdmin" @click="show('ticket')">签发硬件激活凭证</a-button>
@@ -53,6 +56,9 @@
       <div class="summary">
         <span
           >授权产品 <b>{{ detail.productIds.length }} / {{ current.productLimit }}</b></span
+        >
+        <span
+          >授权供应商 <b>{{ (detail.providerIds || []).length }}</b></span
         >
         <span
           >设备 <b>{{ detail.deviceCount }} / {{ current.deviceLimit }}</b></span
@@ -125,6 +131,43 @@
                   @confirm="grant(item, false)"
                 >
                   <a-button danger type="link">移除授权</a-button>
+                </a-popconfirm>
+              </a-list-item>
+            </template>
+          </a-list>
+        </a-tab-pane>
+        <a-tab-pane key="providers" tab="供应商授权">
+          <p>
+            只有已授权的模型供应商可供当前应用通过 Open API 选择模型。撤销授权后将立即失效，不会泄露供应商密钥。
+          </p>
+          <a-space wrap>
+            <a-select
+              v-model:value="providerId"
+              class="product-picker"
+              show-search
+              option-filter-prop="label"
+              :options="availableProviders"
+              placeholder="选择模型供应商"
+              :not-found-content="
+                (detail.providers || []).length ? '没有可选供应商' : '请先在供应商管理中配置供应商'
+              "
+            />
+            <a-popconfirm
+              title="确认将该供应商授权给当前应用？"
+              @confirm="grantProvider(providerId, true)"
+            >
+              <a-button :disabled="!providerId">添加授权</a-button>
+            </a-popconfirm>
+          </a-space>
+          <a-list :data-source="detail.providerIds || []">
+            <template #renderItem="{ item }">
+              <a-list-item
+                >{{ providerLabel(item) }}
+                <a-popconfirm
+                  title="撤销后该应用将立即失去调用该供应商模型的权限。"
+                  @confirm="grantProvider(item, false)"
+                >
+                  <a-button danger type="link">撤销授权</a-button>
                 </a-popconfirm>
               </a-list-item>
             </template>
@@ -234,7 +277,8 @@ const form = ref({}),
   error = ref('')
 const records = ref({ content: [] }),
   logPage = ref(1),
-  productId = ref(null)
+  productId = ref(null),
+  providerId = ref(null)
 const current = computed(() => detail.value?.application)
 const productLabel = (id) => {
   const product = detail.value.products.find((item) => item.productId === id)
@@ -244,6 +288,18 @@ const availableProducts = computed(() =>
   detail.value.products
     .filter((item) => !detail.value.productIds.includes(item.productId))
     .map((item) => ({ value: item.productId, label: item.name + ' #' + item.productId }))
+)
+const providerLabel = (id) => {
+  const provider = (detail.value.providers || []).find((item) => item.providerId === id)
+  return (provider?.providerName || '供应商') + ' #' + id
+}
+const availableProviders = computed(() =>
+  (detail.value.providers || [])
+    .filter((item) => !(detail.value.providerIds || []).includes(item.providerId))
+    .map((item) => ({
+      value: item.providerId,
+      label: item.providerName + ' (' + item.type + ') #' + item.providerId,
+    }))
 )
 const path = () => 'applications/' + current.value.id
 const titles = { app: '新建应用', key: '创建 API Key', ticket: '签发硬件激活凭证' }
@@ -316,6 +372,7 @@ async function select(id) {
   if (current.value?.id !== id) {
     tab.value = next.productIds.length || next.keys.length ? 'keys' : 'products'
     productId.value = null
+    providerId.value = null
     records.value = { content: [] }
   }
   detail.value = next
@@ -338,6 +395,13 @@ function grant(id, add) {
   run(async () => {
     await platform(path() + '/products/' + id, add ? 'put' : 'delete')
     productId.value = null
+    await select(current.value.id)
+  })
+}
+function grantProvider(id, add) {
+  run(async () => {
+    await platform(path() + '/providers/' + id, add ? 'put' : 'delete')
+    providerId.value = null
     await select(current.value.id)
   })
 }

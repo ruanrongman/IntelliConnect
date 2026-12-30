@@ -6,8 +6,9 @@
 
 - 旧库升级前备份，先检查 `ota_xiaozhi` 是否存在重复的 `device_id`。确认数据归属后再执行 [一次性 MySQL 迁移](sql/20261229_open_api.sql)。脚本不清理历史数据。已通过 Hibernate 自动建表或更新过的库先比对结构，避免重复执行 DDL。
 - 已部署旧版开放平台且 `api_application` 尚无 `owner_user_id` 列的库，只需执行 [应用所有者增量迁移](sql/20261229_open_api_owner.sql)，不要再运行完整脚本。历史应用和硬件激活应用的所有者为空，保留原有管理方式，不按创建人名称自动分配给个人账号。
+- 已部署旧版开放平台且尚无 `api_application_provider` 表的库，执行 [应用供应商授权增量迁移](sql/20261230_open_api_provider.sql)。
 - 继续使用现有 Redis，配对码消费需要 Redis 6.2 或以上。生产环境通过 HTTPS、WSS 转发 `/open/v1/`、`/api/v2/` 和设备路径，并保留 Authorization、Device-Id、Client-Id 等请求头。不要把请求头、激活请求体或发放结果记入代理日志。
-- 可选配置 `open-api.models` 使用逗号分隔的 `供应商ID:模型名`，例如 `42:example-chat,43:example-vision`。使用本平台实际存在的供应商 ID，确保每个模型名称唯一。未配置时模型列表为空。外部应用不能指定供应商或读取其密钥。
+- 模型能力采用「用户供应商授权 + 第三方应用自主选择」的多租户模式，不再使用全局 `open-api.models` 白名单配置。用户在供应商管理页面配置自己的模型供应商，在应用管理页面勾选允许使用的供应商；第三方通过 `providerId + modelName` 选择模型，服务端实时校验用户归属、应用授权与模型归属，且不向外部暴露供应商密钥或地址。撤销供应商授权后应用立即失去调用权限。
 - 固件沿用原有 `ota.bin.path`、`ota.bin.url` 配置。确认设备可以访问该下载地址。仅把固件上传和发布权限授予可信发布系统。
 - 升级时统一切换后台节点。新服务能接收旧版本尚未过期的后台配对码，旧节点无法解析新的 Device Token。
 
@@ -29,10 +30,12 @@
 | --- | --- |
 | `GET /applications` | `page`、`size`，默认 1、20 |
 | `POST /applications` | `name` 必填。`productLimit`、`deviceLimit`、`dailyLimit` 可选，默认分别为 10、100、10000 |
-| `GET /applications/{id}` | 应用、密钥元数据、已授权的 `productIds`、普通用户可选的 `products`（仅 ID 和名称）、设备数、可选 Scope |
+| `GET /applications/{id}` | 应用、密钥元数据、已授权的 `productIds`、普通用户可选的 `products`（仅 ID 和名称）、已授权的 `providerIds`、可选的 `providers`（仅 ID、名称和类型，不含密钥）、设备数、可选 Scope |
 | `PUT /applications/{id}/enabled` | 查询参数 `enabled=true` 或 `false` |
 | `PUT /applications/{id}/products/{productId}` | 授权产品 |
-| `DELETE /applications/{id}/products/{productId}` | 移除授权，保留产品和设备 |
+| `DELETE /applications/{id}/products/{productId}` | 移除产品授权，保留产品和设备 |
+| `PUT /applications/{id}/providers/{providerId}` | 授权模型供应商给当前应用（校验归属） |
+| `DELETE /applications/{id}/providers/{providerId}` | 撤销模型供应商授权，撤销后立即失效 |
 | `POST /applications/{id}/keys` | `name`、`scopes` 字符串数组、`requestsPerMinute`、可选 ISO 8601 时间 `expiresAt`，返回 `data.secret` |
 | `PUT /applications/{id}/keys/{keyId}` | 查询参数 `state=DISABLE`、`ENABLE` 或 `REVOKE` |
 | `GET /applications/{id}/logs` | `page`、`size`，记录通过认证和配额检查后的 HTTP 方法、路由模板、状态、耗时和 Key ID |
@@ -96,10 +99,12 @@ Invoke-RestMethod "$base/ota/publish" -Method Post -Headers $headers -ContentTyp
 | `PUT /agents/{id}` | `agent:write` | 完整更新角色，修改音色另需 `voice:write` |
 | `DELETE /agents/{id}` | `agent:delete` | 删除角色，保留产品 |
 | `GET /voices` | `voice:read` | 可用音色 |
-| `GET /models` | `model:read` | 允许选择的模型名称 |
+| `GET /providers` | `model:read` | 当前应用已授权的模型供应商列表（脱敏，不含密钥） |
+| `GET /providers/{providerId}/models` | `model:read` | 查询指定已授权供应商下的可用模型列表 |
+| `GET /models` | `model:read` | 按已授权供应商分组返回可用模型列表 |
 | `PUT /agents/{id}/voice` | `voice:write` | 提交 `voice` 切换音色 |
 | `PUT /agents/{id}/voice-settings` | `voice:write` | 提交 `pitch` 和 `speed`，均在 0.5 到 2.0 之间 |
-| `PUT /agents/{id}/model` | `model:write` | 提交 `modelName`、`toolsId`，供应商由平台指定 |
+| `PUT /agents/{id}/model` | `model:write` | 提交 `providerId`、`modelName`、`toolsId`，服务端实时校验用户归属、应用授权与模型归属 |
 | `GET /devices` | `device:read` | 设备分页 |
 | `GET /devices/{id}` | `device:read` | 按绑定记录 ID 查询设备 |
 | `PUT /devices/{id}` | `device:write` | 提交 `nickName` 改名 |

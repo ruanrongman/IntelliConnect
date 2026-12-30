@@ -22,46 +22,174 @@ package top.rslly.iot.param.request;
 import jakarta.validation.constraints.*;
 import java.time.Instant;
 import java.util.Set;
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 
 public final class OpenApiRequest {
   private OpenApiRequest() {}
 
-  public record Application(@NotBlank @Size(max = 80) String name,
-      @Min(1) @Max(10000) Integer productLimit, @Min(1) Integer deviceLimit, @Min(1) Integer dailyLimit) {
+  @Data
+  @NoArgsConstructor
+  public static class Application {
     public static final int MAX_APPLICATIONS = 5;
     public static final int MAX_PRODUCTS = 10;
     public static final int MAX_DEVICES = 100;
     public static final int MAX_DAILY_REQUESTS = 10000;
 
-    public Application {
-      if (productLimit == null) productLimit = MAX_PRODUCTS;
-      if (deviceLimit == null) deviceLimit = MAX_DEVICES;
-      if (dailyLimit == null) dailyLimit = MAX_DAILY_REQUESTS;
+    @NotBlank
+    @Size(max = 80)
+    private String name;
+
+    @Min(1)
+    @Max(10000)
+    private Integer productLimit = MAX_PRODUCTS;
+
+    @Min(1)
+    private Integer deviceLimit = MAX_DEVICES;
+
+    @Min(1)
+    private Integer dailyLimit = MAX_DAILY_REQUESTS;
+
+    public Application(String name, Integer productLimit, Integer deviceLimit, Integer dailyLimit) {
+      this.name = name;
+      this.productLimit = productLimit == null ? MAX_PRODUCTS : productLimit;
+      this.deviceLimit = deviceLimit == null ? MAX_DEVICES : deviceLimit;
+      this.dailyLimit = dailyLimit == null ? MAX_DAILY_REQUESTS : dailyLimit;
+    }
+
+    public int resolveProductLimit() {
+      return productLimit == null ? MAX_PRODUCTS : productLimit;
+    }
+
+    public int resolveDeviceLimit() {
+      return deviceLimit == null ? MAX_DEVICES : deviceLimit;
+    }
+
+    public int resolveDailyLimit() {
+      return dailyLimit == null ? MAX_DAILY_REQUESTS : dailyLimit;
     }
   }
 
-  public record Key(@NotBlank @Size(max = 80) String name, @NotEmpty Set<@NotBlank String> scopes,
-      @Min(1) @Max(100000) int requestsPerMinute, @Future Instant expiresAt) {
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class Key {
     public static final int MAX_ACTIVE_KEYS = 10;
+
+    @NotBlank
+    @Size(max = 80)
+    private String name;
+
+    @NotEmpty
+    private Set<@NotBlank String> scopes;
+
+    @Min(1)
+    @Max(100000)
+    private int requestsPerMinute;
+
+    @Future
+    private Instant expiresAt;
   }
 
-  public record Product(@NotBlank @Size(max = 80) String name) {}
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class Product {
+    @NotBlank
+    @Size(max = 80)
+    private String name;
+  }
 
-  public record Binding(@Positive int agentId, @Pattern(regexp = "[0-9]{6}") @NotNull String code,
-      @NotBlank @Size(max = 80) String nickName) {}
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class Binding {
+    @Positive
+    private int agentId;
 
-  public record FirmwareRelease(@Positive int productId, @Positive int firmwareId,
-      @NotBlank @Size(max = 64) String version) {}
+    @Pattern(regexp = "[0-9]{6}")
+    @NotNull
+    private String code;
 
-  public record Ticket(@NotBlank @Size(max = 80) String deviceId,
-      @Future @NotNull Instant expiresAt) {}
+    @NotBlank
+    @Size(max = 80)
+    private String nickName;
+  }
 
-  public record Activation(@NotBlank @Size(max = 80) String deviceId,
-      @NotBlank @Size(min = 16, max = 128) String clientId,
-      @NotBlank @Size(max = 100) String ticket) {
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class FirmwareRelease {
+    @Positive
+    private int productId;
+
+    @Positive
+    private int firmwareId;
+
+    @NotBlank
+    @Size(max = 64)
+    private String version;
+  }
+
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class Ticket {
+    @NotBlank
+    @Size(max = 80)
+    private String deviceId;
+
+    @Future
+    @NotNull
+    private Instant expiresAt;
+  }
+
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class Activation {
+    @NotBlank
+    @Size(max = 80)
+    private String deviceId;
+
+    @NotBlank
+    @Size(min = 16, max = 128)
+    private String clientId;
+
+    @NotBlank
+    @Size(max = 100)
+    private String ticket;
+
     @Override
     public String toString() {
       return "Activation[redacted]";
     }
+  }
+
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class Voice {
+    @NotBlank
+    @Size(max = 255)
+    private String voice;
+  }
+
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class Unbind {
+    @Positive
+    private int id;
+  }
+
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class Rename {
+    @NotBlank
+    @Size(max = 80)
+    private String nickName;
   }
 }

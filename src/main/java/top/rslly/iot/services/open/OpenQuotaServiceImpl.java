@@ -28,7 +28,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 @RequiredArgsConstructor
-public class OpenQuota {
+public class OpenQuotaServiceImpl implements OpenQuotaService {
   private final StringRedisTemplate redis;
 
   // Count accepted calls only. Both keys use the same Redis Cluster slot.
@@ -40,14 +40,13 @@ public class OpenQuota {
       return 1
       """, Long.class);
 
-  public static final int ACTIVATION_LIMIT_PER_MINUTE = 20;
-
   private static final DefaultRedisScript<Long> TAKE_SINGLE = new DefaultRedisScript<>("""
       if tonumber(redis.call('get',KEYS[1]) or '0') >= tonumber(ARGV[1]) then return 0 end
       if redis.call('incr',KEYS[1]) == 1 then redis.call('expire',KEYS[1],65) end
       return 1
       """, Long.class);
 
+  @Override
   public boolean take(OpenIdentity actor) {
     long now = Instant.now().getEpochSecond();
     String minute = prefix(actor) + "key:" + actor.keyId() + ":" + now / 60;
@@ -56,6 +55,7 @@ public class OpenQuota {
     return Long.valueOf(1).equals(allowed);
   }
 
+  @Override
   public boolean takeActivation(String clientKey) {
     String key = (clientKey == null || clientKey.isBlank()) ? "unknown" : clientKey.strip();
     long minute = Instant.now().getEpochSecond() / 60;
@@ -65,6 +65,7 @@ public class OpenQuota {
     return Long.valueOf(1).equals(allowed);
   }
 
+  @Override
   public long used(OpenIdentity actor) {
     String value = redis.opsForValue().get(day(actor, Instant.now().getEpochSecond()));
     return value == null ? 0 : Long.parseLong(value);

@@ -307,7 +307,7 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
       }
       var pairing = deviceTokens.consume(code);
       if (pairing.isPresent()) {
-        mac = pairing.get().deviceId();
+        mac = pairing.get().getDeviceId();
       } else if (redisUtil.get(code)instanceof String registeredDeviceId
           && !registeredDeviceId.isBlank()) {
         // Codes issued by pre-upgrade servers remain usable for their original five minute TTL.
@@ -344,10 +344,10 @@ public class OtaXiaozhiServiceImpl implements OtaXiaozhiService {
     OtaXiaozhi request = new OtaXiaozhi();
     request.setNickName(nickName);
     request.setProductId(productId);
-    return saveBinding(request, device.deviceId(), entity -> {
+    return saveBinding(request, device.getDeviceId(), entity -> {
       entity.setUserName("app_" + appId);
       entity.setRole("APPLICATION");
-      entity.setClientDigest(device.clientDigest());
+      entity.setClientDigest(device.getClientDigest());
     });
   }
 

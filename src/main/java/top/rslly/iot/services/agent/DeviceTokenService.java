@@ -23,6 +23,9 @@ import java.time.Duration;
 import java.security.SecureRandom;
 import java.util.Locale;
 import java.util.Optional;
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -84,5 +87,11 @@ public class DeviceTokenService {
         new Pairing(pair.substring(0, i), i == pair.length() - 1 ? null : pair.substring(i + 1)));
   }
 
-  public record Pairing(String deviceId, String clientDigest) {}
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class Pairing {
+    private String deviceId;
+    private String clientDigest;
+  }
 }

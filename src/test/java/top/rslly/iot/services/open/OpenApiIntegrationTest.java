@@ -54,6 +54,7 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import top.rslly.iot.config.*;
 import top.rslly.iot.controllers.ApiApplicationController;
 import top.rslly.iot.controllers.open.OpenApiController;
+import top.rslly.iot.controllers.open.OpenApiExceptionHandler;
 import top.rslly.iot.dao.*;
 import top.rslly.iot.models.*;
 import top.rslly.iot.services.*;
@@ -61,24 +62,26 @@ import top.rslly.iot.services.agent.*;
 import top.rslly.iot.services.iot.OtaServiceImpl;
 import top.rslly.iot.utility.*;
 import top.rslly.iot.utility.ai.tools.*;
+import top.rslly.iot.utility.result.ResultCode;
+import top.rslly.iot.utility.result.ResultTool;
 
 @SpringJUnitWebConfig(OpenApiIntegrationTest.Config.class)
 @TestPropertySource(
     properties = {"product-limit=2", "ota.bin.path=${java.io.tmpdir}/",
         "ota.bin.url=https://example.invalid/",
         "ota.xiaozhi.baseurl=https://example.invalid", "ota.xiaozhi.version=1",
-        "ota.xiaozhi.control-url=test", "open-api.models=42:approved",
+        "ota.xiaozhi.control-url=test",
         "jwt.secret=test-only-test-only-test-only-test-only-test-only-test-only-test-only"})
 class OpenApiIntegrationTest {
   @Configuration
   @EnableWebMvc
   @EnableTransactionManagement(proxyTargetClass = true)
   @Import({SecurityConfig.class, OpenApiSecurityConfig.class, MyAccessDeniedHandlerimplements.class,
-      XiaoZhiEndpoints.class, JwtTokenUtil.class,
-      ApiApplicationController.class, OpenApiController.class, ApiApplicationService.class,
+      XiaoZhiEndpoints.class, JwtTokenUtil.class, OpenApiExceptionHandler.class,
+      ApiApplicationController.class, OpenApiController.class, ApiApplicationServiceImpl.class,
       UserProductBindServiceImpl.class,
-      OpenAccessService.class, OpenDeviceService.class,
-      OpenCatalogService.class, OpenFirmwareService.class, DeviceTokenService.class,
+      OpenAccessServiceImpl.class, OpenDeviceServiceImpl.class,
+      OpenCatalogServiceImpl.class, OpenFirmwareServiceImpl.class, DeviceTokenService.class,
       OtaXiaozhiServiceImpl.class,
       ProductRoleServiceImpl.class, ProductVoiceDiyServiceImpl.class,
       OtaXiaozhiPassiveServiceImpl.class, OtaServiceImpl.class})
@@ -86,6 +89,7 @@ class OpenApiIntegrationTest {
       includeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE,
           classes = {ApiAccessLogRepository.class, ApiKeyRepository.class,
               ApiApplicationRepository.class, ApiApplicationProductBindRepository.class,
+              ApiApplicationProviderRepository.class, LlmProviderInformationRepository.class,
               UserRepository.class, UserProductBindRepository.class,
               ApiActivationRepository.class, ProductRepository.class, ProductRoleRepository.class,
               OtaRepository.class, OtaXiaozhiRepository.class, OtaXiaozhiPassiveRepository.class,
@@ -104,7 +108,9 @@ class OpenApiIntegrationTest {
       factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
       factory.setManagedTypes(PersistenceManagedTypes.of(ApiAccessLogEntity.class.getName(),
           ApiKeyEntity.class.getName(), ApiApplicationEntity.class.getName(),
-          ApiApplicationProductBindEntity.class.getName(), ApiActivationEntity.class.getName(),
+          ApiApplicationProductBindEntity.class.getName(),
+          ApiApplicationProviderEntity.class.getName(),
+          LlmProviderInformationEntity.class.getName(), ApiActivationEntity.class.getName(),
           UserEntity.class.getName(), UserProductBindEntity.class.getName(),
           ProductEntity.class.getName(), ProductRoleEntity.class.getName(),
           OtaEntity.class.getName(), OtaXiaozhiEntity.class.getName(),
@@ -145,10 +151,10 @@ class OpenApiIntegrationTest {
     }
 
     @Bean
-    OpenQuota quota(StringRedisTemplate redis) {
+    OpenQuotaService quota(StringRedisTemplate redis) {
       if (System.getProperty("open.redis.port") != null)
-        return new OpenQuota(redis);
-      var quota = mock(OpenQuota.class);
+        return new OpenQuotaServiceImpl(redis);
+      var quota = mock(OpenQuotaService.class);
       when(quota.take(any())).thenReturn(true);
       when(quota.takeActivation(any())).thenReturn(true);
       return quota;
@@ -184,7 +190,11 @@ class OpenApiIntegrationTest {
   @MockitoBean
   GlobalRoleReviewTool globalRoleReviewTool;
   @MockitoBean
-  ProductLlmModelServiceImpl productLlmModelServiceImpl;
+  ProductLlmModelService productLlmModelService;
+  @MockitoBean
+  LlmProviderInformationService llmProviderInformationService;
+  @Autowired
+  LlmProviderInformationRepository llmProviders;
   @Autowired
   ApiKeyRepository keys;
   @Autowired
@@ -198,7 +208,7 @@ class OpenApiIntegrationTest {
   @Autowired
   UserProductBindServiceImpl accountProducts;
   @Autowired
-  OpenQuota quota;
+  OpenQuotaService quota;
   @Autowired
   OpenCatalogService catalogService;
   private MockMvc mvc;
@@ -238,6 +248,16 @@ class OpenApiIntegrationTest {
     product = products.save(product);
     bindProduct(owner, product);
     return product;
+  }
+
+  private LlmProviderInformationEntity provider(UserEntity owner, String name) {
+    var p = new LlmProviderInformationEntity();
+    p.setProviderName(name);
+    p.setBaseUrl("https://api.example.invalid/v1");
+    p.setAppKey("sk-secret-" + name);
+    p.setType("openai");
+    p.setUserName(owner.getUsername());
+    return llmProviders.save(p);
   }
 
   private void bindProduct(UserEntity owner, ProductEntity product) {
@@ -402,7 +422,8 @@ class OpenApiIntegrationTest {
         .content("{\"name\":\"denied\"}").header("Authorization", bearer))
         .andExpect(status().isForbidden())
         .andExpect(jsonPath("$.success").value(false))
-        .andExpect(jsonPath("$.errorCode").value(403));
+        .andExpect(jsonPath("$.errorCode").value(ResultCode.NO_PERMISSION.getCode()))
+        .andExpect(jsonPath("$.errorMsg").isNotEmpty());
     var latestLog = call(get(base + "/logs"), admin, null).get("content").get(0);
     assertEquals(403, latestLog.get("status").asInt());
     String path = base + "/keys/" + issued.get("id").asInt();
@@ -447,10 +468,31 @@ class OpenApiIntegrationTest {
   }
 
   @Test
-  void configurationUsesProductFromAgentAndApprovedProviderOnly() throws Exception {
-    int app = app(1000);
-    String key = "Bearer " + issue(app, 100, "product:write", "agent:write", "voice:read",
-        "voice:write", "model:read", "model:write").get("secret").asText();
+  void configurationUsesProductFromAgentAndMultiTenantAuthorizedProviderOnly() throws Exception {
+    var owner = account("model-owner", "guest");
+    var outsider = account("model-outsider", "guest");
+    String ownerJwt = jwt(owner);
+    var ownProvider = provider(owner, "DeepSeek");
+    var otherProvider = provider(outsider, "OtherOpenAI");
+    int app = call(post(APPS), ownerJwt, Map.of("name", "ModelApp")).get("id").asInt();
+    String appBase = APPS + "/" + app;
+    var details = call(get(appBase), ownerJwt, null);
+    assertEquals(1, details.get("providers").size());
+    assertFalse(details.toString().contains("sk-secret-"));
+    assertFalse(details.toString().contains("OtherOpenAI"));
+
+    // Owner cannot grant another user's provider.
+    mvc.perform(put(appBase + "/providers/" + otherProvider.getId())
+        .header("Authorization", ownerJwt))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.success").value(false))
+        .andExpect(jsonPath("$.errorCode").value(ResultCode.RESOURCE_NOT_FOUND.getCode()));
+
+    String key = "Bearer "
+        + call(post(appBase + "/keys"), ownerJwt, Map.of("name", "model-key",
+            "requestsPerMinute", 60, "scopes", List.of("product:write", "agent:write",
+                "voice:read", "voice:write", "model:read", "model:write")))
+                    .get("secret").asText();
     var agent = call(post(OPEN + "/agents"), key, ROLE);
     String path = OPEN + "/agents/" + agent.get("agentId");
     assertTrue(call(get(OPEN + "/voices"), key, null).size() > 0);
@@ -458,17 +500,59 @@ class OpenApiIntegrationTest {
     var settings = call(put(path + "/voice-settings"), key,
         Map.of("pitch", 1.0, "speed", 1.5, "productId", 100000));
     assertEquals(agent.get("productId"), settings.get("productId"));
-    assertEquals("approved", call(get(OPEN + "/models"), key, null).get(0).asText());
+
+    // Before provider authorization, provider list is empty and model binding is forbidden.
+    assertEquals(0, call(get(OPEN + "/providers"), key, null).size());
+    assertEquals(0, call(get(OPEN + "/models"), key, null).size());
     mvc.perform(put(path + "/model").header("Authorization", key).contentType("application/json")
-        .content("{\"toolsId\":\"1\",\"modelName\":\"unapproved\"}"))
-        .andExpect(status().isBadRequest());
-    verifyNoInteractions(productLlmModelServiceImpl);
-    doReturn(top.rslly.iot.utility.result.ResultTool.success()).when(productLlmModelServiceImpl)
-        .postProductLlmModel(any());
+        .content(json.writeValueAsBytes(Map.of("providerId", ownProvider.getId(),
+            "modelName", "deepseek-chat", "toolsId", "1"))))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.errorCode").value(ResultCode.NO_PERMISSION.getCode()));
+
+    // Grant owner's provider to the application.
+    call(put(appBase + "/providers/" + ownProvider.getId()), ownerJwt, null);
+    doReturn(ResultTool.success(List.of("deepseek-chat", "deepseek-reasoner")))
+        .when(llmProviderInformationService).getLLmProviderModelList(ownProvider.getId());
+
+    var providersResp = call(get(OPEN + "/providers"), key, null);
+    assertEquals(1, providersResp.size());
+    assertEquals(ownProvider.getId(), providersResp.get(0).get("providerId").asInt());
+    assertFalse(providersResp.toString().contains("sk-secret-"));
+
+    var providerModels = call(get(OPEN + "/providers/" + ownProvider.getId() + "/models"),
+        key, null);
+    assertEquals("deepseek-chat", providerModels.get("models").get(0).asText());
+
+    var allModels = call(get(OPEN + "/models"), key, null);
+    assertEquals(1, allModels.size());
+    assertEquals(ownProvider.getId(), allModels.get(0).get("providerId").asInt());
+
+    // Model not belonging to the authorized provider is rejected.
+    mvc.perform(put(path + "/model").header("Authorization", key).contentType("application/json")
+        .content(json.writeValueAsBytes(Map.of("providerId", ownProvider.getId(),
+            "modelName", "unapproved-model", "toolsId", "1"))))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errorCode").value(ResultCode.PARAM_NOT_VALID.getCode()));
+    verifyNoInteractions(productLlmModelService);
+
+    // Valid authorized provider + model succeeds.
+    doReturn(ResultTool.success()).when(productLlmModelService).postProductLlmModel(any());
     call(put(path + "/model"), key,
-        Map.of("providerId", 555, "modelName", "approved", "toolsId", "1"));
-    verify(productLlmModelServiceImpl).postProductLlmModel(argThat(p -> p.getProviderId() == 42
-        && p.getProductId() == agent.get("productId").asInt()));
+        Map.of("providerId", ownProvider.getId(), "modelName", "deepseek-chat", "toolsId", "1"));
+    verify(productLlmModelService).postProductLlmModel(argThat(
+        p -> p.getProviderId() == ownProvider.getId()
+            && p.getProductId() == agent.get("productId").asInt()
+            && "deepseek-chat".equals(p.getModelName())));
+
+    // Revoking provider grant takes effect immediately with no stale cache.
+    call(delete(appBase + "/providers/" + ownProvider.getId()), ownerJwt, null);
+    assertEquals(0, call(get(OPEN + "/providers"), key, null).size());
+    mvc.perform(put(path + "/model").header("Authorization", key).contentType("application/json")
+        .content(json.writeValueAsBytes(Map.of("providerId", ownProvider.getId(),
+            "modelName", "deepseek-chat", "toolsId", "1"))))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.errorCode").value(ResultCode.NO_PERMISSION.getCode()));
   }
 
   @Test
@@ -548,7 +632,8 @@ class OpenApiIntegrationTest {
         .andExpect(status().isUnauthorized())
         .andExpect(header().string("Cache-Control", "no-store"))
         .andExpect(jsonPath("$.success").value(false))
-        .andExpect(jsonPath("$.errorCode").value(401));
+        .andExpect(jsonPath("$.errorCode").value(ResultCode.USER_NOT_LOGIN.getCode()))
+        .andExpect(jsonPath("$.errorMsg").isNotEmpty());
   }
 
   @Test
@@ -561,30 +646,20 @@ class OpenApiIntegrationTest {
     try {
       mvc.perform(post(OPEN + "/activate").contentType("application/json").content(body))
           .andExpect(status().isTooManyRequests())
-          .andExpect(jsonPath("$.errorCode").value(429));
+          .andExpect(jsonPath("$.success").value(false))
+          .andExpect(jsonPath("$.errorCode").value(ResultCode.TOO_MANY_REQUESTS.getCode()))
+          .andExpect(jsonPath("$.errorMsg").isNotEmpty());
       when(quota.takeActivation(any()))
           .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("redis down"));
       mvc.perform(post(OPEN + "/activate").contentType("application/json").content(body))
           .andExpect(status().isServiceUnavailable())
-          .andExpect(jsonPath("$.errorCode").value(503));
+          .andExpect(jsonPath("$.success").value(false))
+          .andExpect(jsonPath("$.errorCode").value(ResultCode.SERVICE_UNAVAILABLE.getCode()))
+          .andExpect(jsonPath("$.errorMsg").isNotEmpty());
     } finally {
       reset(quota);
       when(quota.take(any())).thenReturn(true);
       when(quota.takeActivation(any())).thenReturn(true);
-    }
-  }
-
-  @Test
-  void malformedModelsConfigurationIsIgnoredSafely() {
-    Object previous =
-        org.springframework.test.util.ReflectionTestUtils.getField(catalogService, "allowedModels");
-    try {
-      org.springframework.test.util.ReflectionTestUtils.setField(catalogService, "allowedModels",
-          "malformed, :missingProvider, abc:badId, 0:zero, 42 : approved , 43:vision");
-      assertEquals(List.of("approved", "vision"), catalogService.models());
-    } finally {
-      org.springframework.test.util.ReflectionTestUtils.setField(catalogService, "allowedModels",
-          previous);
     }
   }
 

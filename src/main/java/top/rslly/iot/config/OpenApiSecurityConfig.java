@@ -19,6 +19,7 @@
  */
 package top.rslly.iot.config;
 
+import com.alibaba.fastjson.JSONObject;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import java.io.IOException;
@@ -38,7 +39,9 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.ExceptionTranslationFilter;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.servlet.HandlerMapping;
+import top.rslly.iot.controllers.open.OpenApiExceptionHandler;
 import top.rslly.iot.services.open.*;
+import top.rslly.iot.utility.result.ResultTool;
 
 @Configuration
 @Slf4j
@@ -88,7 +91,7 @@ public class OpenApiSecurityConfig {
 
   @Bean
   @Order(2)
-  SecurityFilterChain openChain(HttpSecurity http, OpenAccessService access, OpenQuota quota)
+  SecurityFilterChain openChain(HttpSecurity http, OpenAccessService access, OpenQuotaService quota)
       throws Exception {
     return http.securityMatcher("/open/v1/**")
         .csrf(AbstractHttpConfigurer::disable)
@@ -159,7 +162,9 @@ public class OpenApiSecurityConfig {
 
   private static void reject(HttpServletResponse res, int status) throws IOException {
     res.setStatus(status);
-    res.setContentType("application/json");
-    res.getWriter().write("{\"success\":false,\"errorCode\":" + status + "}");
+    res.setCharacterEncoding("UTF-8");
+    res.setContentType("application/json;charset=UTF-8");
+    res.getWriter()
+        .write(JSONObject.toJSONString(ResultTool.fail(OpenApiExceptionHandler.mapStatus(status))));
   }
 }

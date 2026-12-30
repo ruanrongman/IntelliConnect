@@ -39,59 +39,65 @@ public class ApiApplicationController {
   @GetMapping("/applications")
   public JsonResult<?> list(@RequestParam(defaultValue = "1") @Min(1) int page,
       @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-    return ResultTool.success(applications.applications(page, size));
+    return applications.applications(page, size);
   }
 
   @PostMapping("/applications")
   public JsonResult<?> create(@Valid @RequestBody Application body) {
-    return ResultTool.success(applications.create(body));
+    return applications.create(body);
   }
 
   @GetMapping("/applications/{id}")
   public JsonResult<?> details(@PathVariable int id) {
-    return ResultTool.success(applications.details(id));
+    return applications.details(id);
   }
 
   @GetMapping("/applications/{id}/logs")
   public JsonResult<?> logs(@PathVariable int id,
       @RequestParam(defaultValue = "1") @Min(1) int page,
       @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-    return ResultTool.success(applications.logs(id, page, size));
+    return applications.logs(id, page, size);
   }
 
   @PutMapping("/applications/{id}/enabled")
   public JsonResult<?> enable(@PathVariable int id, @RequestParam boolean enabled) {
-    applications.enable(id, enabled);
-    return ResultTool.success();
+    return applications.enable(id, enabled);
   }
 
   @PutMapping("/applications/{id}/products/{productId}")
   public JsonResult<?> grant(@PathVariable int id, @PathVariable int productId) {
-    applications.grant(id, productId);
-    return ResultTool.success();
+    return applications.grant(id, productId);
   }
 
   @DeleteMapping("/applications/{id}/products/{productId}")
   public JsonResult<?> unbind(@PathVariable int id, @PathVariable int productId) {
-    applications.revokeGrant(id, productId);
-    return ResultTool.success();
+    return applications.revokeGrant(id, productId);
+  }
+
+  @PutMapping("/applications/{id}/providers/{providerId}")
+  public JsonResult<?> grantProvider(@PathVariable int id, @PathVariable int providerId) {
+    return applications.grantProvider(id, providerId);
+  }
+
+  @DeleteMapping("/applications/{id}/providers/{providerId}")
+  public JsonResult<?> revokeProvider(@PathVariable int id, @PathVariable int providerId) {
+    return applications.revokeProviderGrant(id, providerId);
   }
 
   @PostMapping("/applications/{id}/keys")
   public JsonResult<?> issue(@PathVariable int id, @Valid @RequestBody Key body) {
-    return ResultTool.success(applications.issue(id, body));
+    return applications.issue(id, body);
   }
 
   @PutMapping("/applications/{id}/keys/{keyId}")
   public JsonResult<?> change(@PathVariable int id, @PathVariable int keyId,
       @RequestParam ApiApplicationService.State state) {
-    applications.change(id, keyId, state);
-    return ResultTool.success();
+    return applications.change(id, keyId, state);
   }
 
   @PreAuthorize("hasAuthority('ROLE_admin')")
   @PostMapping("/activation-tickets")
   public JsonResult<?> ticket(@Valid @RequestBody Ticket body, Principal user) {
-    return ResultTool.success(applications.ticket(body, user.getName()));
+    return applications.ticket(body, user.getName());
   }
 }

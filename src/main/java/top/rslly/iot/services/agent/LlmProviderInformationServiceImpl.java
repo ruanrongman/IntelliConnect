@@ -19,9 +19,11 @@
  */
 package top.rslly.iot.services.agent;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import top.rslly.iot.dao.ApiApplicationProviderRepository;
 import top.rslly.iot.dao.LlmProviderInformationRepository;
 import top.rslly.iot.dao.ProductLlmModelRepository;
 import top.rslly.iot.models.LlmProviderInformationEntity;
@@ -46,6 +48,9 @@ public class LlmProviderInformationServiceImpl implements LlmProviderInformation
 
   @Resource
   private ProductLlmModelRepository productLlmModelRepository;
+
+  @Autowired(required = false)
+  private ApiApplicationProviderRepository apiApplicationProviderRepository;
 
   @Value("${ai.metadata-cache.ttl-ms:30000}")
   private long metadataCacheTtlMs;
@@ -201,6 +206,9 @@ public class LlmProviderInformationServiceImpl implements LlmProviderInformation
         // Delete the entity
         List<LlmProviderInformationEntity> result =
             llmProviderInformationRepository.deleteAllById(id);
+        if (apiApplicationProviderRepository != null) {
+          apiApplicationProviderRepository.deleteByProviderId(id);
+        }
         providerCache.invalidate(id);
 
         return ResultTool.success(result);
