@@ -13,6 +13,12 @@ export default [
     },
     children: [
       {
+        path: '/openPlatform',
+        name: 'OpenPlatform',
+        component: () => import('@/views/permission/openPlatform.vue'),
+        meta: { title: 'openPlatform', auth: ['[ROLE_admin]', '[ROLE_guest]'] },
+      },
+      {
         path: '/btnPermission',
         name: 'BtnPermission',
         component: () => import('@/views/permission/btnPermission.vue'),

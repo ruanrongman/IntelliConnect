@@ -19,15 +19,23 @@
  */
 package top.rslly.iot.dao;
 
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.JpaRepository;
 import top.rslly.iot.models.UserEntity;
 
 
 import java.util.List;
+import java.util.Optional;
 
 public interface UserRepository extends JpaRepository<UserEntity, Long> {
 
   List<UserEntity> findAllById(int id);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  Optional<UserEntity> findLockedById(int id);
+
+  boolean existsById(int id);
 
   List<UserEntity> findAllByUsername(String username);
 

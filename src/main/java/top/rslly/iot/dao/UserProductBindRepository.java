@@ -19,6 +19,8 @@
  */
 package top.rslly.iot.dao;
 
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.JpaRepository;
 import top.rslly.iot.models.UserProductBindEntity;
 
@@ -27,6 +29,9 @@ import java.util.List;
 
 public interface UserProductBindRepository extends JpaRepository<UserProductBindEntity, Long> {
   List<UserProductBindEntity> findAllByUserId(int userId);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  List<UserProductBindEntity> findLockedByUserIdAndProductId(int userId, int productId);
 
   List<UserProductBindEntity> findAllByUserIdAndProductId(int userId, int productId);
 

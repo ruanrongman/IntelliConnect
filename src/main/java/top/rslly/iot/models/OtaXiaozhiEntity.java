@@ -34,6 +34,17 @@ public class OtaXiaozhiEntity {
   private String status;
   private String userName;
   private String role;
+  private String clientDigest;
+
+  @com.fasterxml.jackson.annotation.JsonIgnore
+  @Column(name = "client_digest", length = 64)
+  public String getClientDigest() {
+    return clientDigest;
+  }
+
+  public void setClientDigest(String clientDigest) {
+    this.clientDigest = clientDigest;
+  }
 
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -47,7 +58,7 @@ public class OtaXiaozhiEntity {
   }
 
   @Basic
-  @Column(name = "device_id")
+  @Column(name = "device_id", unique = true)
   public String getDeviceId() {
     return deviceId;
   }

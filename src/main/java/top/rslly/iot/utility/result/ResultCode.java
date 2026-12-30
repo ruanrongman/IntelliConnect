@@ -66,7 +66,11 @@ public enum ResultCode {
   MAC_FORMAT_ERROR(3008, "mac 地址格式错误"),
   PRODUCT_NAME_EXIST(3009, "产品名已存在"),
   SCHEDULE_WECHAT_NOT_BOUND(3010, "当前产品尚未绑定微信公众号通知，请先在微信公众号中绑定该产品，再设置定时任务。"),
-  SCHEDULE_PRODUCT_NOT_ACTIVE(3011, "当前产品已绑定微信公众号，但尚未选中。请先在公众号中切换到该产品，再设置定时任务。");
+  SCHEDULE_PRODUCT_NOT_ACTIVE(3011, "当前产品已绑定微信公众号，但尚未选中。请先在公众号中切换到该产品，再设置定时任务。"),
+  RESOURCE_NOT_FOUND(3012, "资源不存在或未授权"),
+  RESOURCE_CONFLICT(3013, "资源冲突或超出额度限制"),
+  TOO_MANY_REQUESTS(3014, "请求过于频繁或超出配额"),
+  SERVICE_UNAVAILABLE(3015, "服务暂不可用，请稍后重试");
 
   private Integer code;
   private String message;

@@ -50,6 +50,7 @@ const chart = {
 }
 
 const permission = {
+  openPlatform: 'API Key 管理',
   permission: '系统管理',
   btnPermission: '按钮权限',
   adminPermission: '管理员页面',
