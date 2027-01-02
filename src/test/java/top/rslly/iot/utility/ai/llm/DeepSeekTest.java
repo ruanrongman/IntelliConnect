@@ -220,6 +220,24 @@ class DeepSeekTest {
   }
 
   @Test
+  void factoryAiApiBranchUsesItsOwnAddressAndModelName() throws Exception {
+    LLMFactory factory = new LLMFactory();
+    factory.setAiApiNetworkKey("test-key");
+    try {
+      LLM llm = LLMFactory.getLLM("aiapi-glm-5.3-flash", true);
+
+      Assertions.assertInstanceOf(DeepSeek.class, llm);
+      Assertions.assertEquals("https://api.aiapi.network/v1",
+          ReflectionTestUtils.getField(llm, "baseUrl"));
+      ChatCompletionCreateParams params = buildTextParams((DeepSeek) llm, true);
+      Assertions.assertEquals("glm-5.3-flash", params.model().asString());
+      Assertions.assertFalse(params._additionalBodyProperties().containsKey("enable_search"));
+    } finally {
+      factory.setAiApiNetworkKey(null);
+    }
+  }
+
+  @Test
   void functionParamsCarrySearchParameterAndKeepRouterTools() throws Exception {
     DeepSeek deepSeek = new DeepSeek("https://dashscope.aliyuncs.com/compatible-mode",
         "qwen-plus", "test-key", false, 128, 0.6, 0.85, true);

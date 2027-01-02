@@ -320,6 +320,7 @@ ai:
   deepSeek-key: XXX
   siliconFlow-Key: XXX
   uniApi-Key: XXX
+  aiapi-network-key: XXX
   dashscope-key: XXX
   # LLM 对话用的 DashScope OpenAI 兼容地址，默认官方大陆站
   # 国际站（新加坡）示例: https://dashscope-intl.aliyuncs.com/compatible-mode
