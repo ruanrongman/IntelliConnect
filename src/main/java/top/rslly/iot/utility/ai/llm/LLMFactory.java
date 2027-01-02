@@ -41,6 +41,7 @@ public class LLMFactory {
   private static String deepSeekApiKey;
   private static String siliconFlowApiKey;
   private static String uniApiKey;
+  private static String aiApiNetworkKey;
   private static String dashScopeApiKey;
   private static String dashScopeBaseUrl = DEFAULT_DASHSCOPE_BASE_URL;
   private static String glmKey;
@@ -69,6 +70,11 @@ public class LLMFactory {
   @Value("${ai.uniApi-Key}")
   public void setUniApiKey(String apiKey) {
     uniApiKey = apiKey;
+  }
+
+  @Value("${ai.aiapi-network-key:}")
+  public void setAiApiNetworkKey(String apiKey) {
+    aiApiNetworkKey = apiKey;
   }
 
   @Value("${ai.dashscope-key}")
@@ -188,6 +194,13 @@ public class LLMFactory {
       return cached(cacheKey("https://hk.uniapi.io", modelName, uniApiKey, finalEnableThinking,
           finalThinkingBudget, webSearchEnabled),
           () -> new DeepSeek("https://hk.uniapi.io", modelName, uniApiKey,
+              finalEnableThinking, finalThinkingBudget, temperature, topP, webSearchEnabled,
+              requestTimeout));
+    } else if (lowerCaseLlmName.startsWith("aiapi-")) {
+      String modelName = baseLlmName.substring("aiapi-".length());
+      return cached(cacheKey("https://api.aiapi.network", modelName, aiApiNetworkKey,
+          finalEnableThinking, finalThinkingBudget, webSearchEnabled),
+          () -> new DeepSeek("https://api.aiapi.network", modelName, aiApiNetworkKey,
               finalEnableThinking, finalThinkingBudget, temperature, topP, webSearchEnabled,
               requestTimeout));
     } else if (lowerCaseLlmName.startsWith("custom-")) {

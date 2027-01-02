@@ -198,6 +198,7 @@ ai:
   deepSeek-key: 
   dashscope-key:
   uniApi-Key: 
+  aiapi-network-key: 
   robot-name: 小创
   team-name: 创万联
   custom-key: XXX
@@ -211,7 +212,8 @@ ai:
 1. 硅基流动(https://siliconflow.cn/): silicon-模型名称(silicon-Qwen/Qwen3-Next-80B-A3B-Instruct)
 2. 阿里云百炼(https://www.aliyun.com/product/tongyi?utm_content=se_1021879167): dashscope-模型名称(dashscope-qwen3-max)
 3. uniapi(https://uniapi.ai/): uniapi-模型名称(uniapi-qwen3-max)
-4. 私有部署或其它供应商: custom-模型名称(custom-模型名称)
+4. AI API(https://aiapi.network/): aiapi-模型名称(aiapi-glm-5.3-flash)
+5. 私有部署或其它供应商: custom-模型名称(custom-模型名称)
 ```
 
 通过以上步骤即可完成基础环境的搭建与配置，建议通过健康检查接口验证各服务连接状态。如果你需要
